@@ -275,3 +275,75 @@ h4 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .vp-empty { padding: 10px; color: var(--dim); font-style: italic; }
 .add-flash { color: var(--ok); font-size: 12px; align-self: center; }
 .lib-search { margin-bottom: 8px; }
+
+/* ---- Map / Operation switch ---- */
+.app { position: relative; }
+.map-area[hidden], .panel[hidden] { display: none; }
+.view-switch {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1100;
+  display: flex; padding: 3px; gap: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.35);
+}
+.view-switch button {
+  padding: 6px 16px; border: 0; border-radius: 6px; background: none; color: var(--dim);
+  font: 600 13px system-ui, sans-serif; cursor: pointer;
+}
+.view-switch button:hover { color: var(--fg); }
+.view-switch button.active { background: var(--accent); color: #fff; }
+
+/* ---- Operation view ---- */
+.opview { flex: 1; overflow-y: auto; background: var(--bg); color: var(--fg); font-size: 13px; padding: 0 32px 48px; }
+.opview > .opview-topbar { position: sticky; top: 0; z-index: 5; height: 52px; max-width: none; margin: 0 -32px 8px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.opview > * { max-width: 1280px; margin-left: auto; margin-right: auto; }
+.opview-head h1 { margin: 0 0 4px; font-size: 24px; }
+.opview-head small { color: var(--dim); }
+.opview-section { margin-top: 28px; }
+.opview-section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 0 0 10px; }
+.opview-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.opview-section-head label { color: var(--dim); font-size: 12px; }
+.opview-hint { margin: -6px 0 10px; }
+.opview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; align-items: start; }
+.opview .sitrep-panel .sitrep-intro { display: none; }
+.opview button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg3); color: var(--fg); cursor: pointer; }
+.opview button:hover { border-color: var(--dim); }
+.opview button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.opview button.linkish { background: none; border: 0; padding: 0; color: var(--dim); }
+.opview button.linkish:hover { color: var(--fg); }
+.opview button.danger-btn { color: var(--bad); border-color: var(--bad); }
+.opview input, .opview select, .opview textarea {
+  background: var(--bg2); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 5px 7px; font: inherit;
+}
+.opview .sitrep-editor label { display: block; color: var(--dim); font-size: 11px; }
+.opview .sitrep-editor label input { display: block; width: 100%; margin-top: 2px; }
+.opview .sitrep-editor textarea { width: 100%; min-height: 220px; resize: vertical; }
+
+.strength-card { background: var(--bg2); border: 1px solid var(--line); border-top: 3px solid; border-radius: 4px; padding: 12px 14px; }
+.strength-card h3 { margin: 0 0 10px; font-size: 15px; }
+.strength-card p { margin: 0; }
+.strength-row + .strength-row { margin-top: 14px; }
+.strength-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 6px; }
+.strength-head span { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; width: 74px; }
+.strength-head b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.stackbar { display: flex; gap: 2px; height: 10px; border-radius: 3px; overflow: hidden; background: var(--bg3); }
+.stackbar span { min-width: 3px; }
+.bg-ok { background: var(--ok); } .bg-warn { background: var(--warn); } .bg-bad { background: var(--bad); }
+.bg-dim { background: var(--dim); } .bg-cap { background: #b04a8f; }
+.strength-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; color: var(--dim); font-size: 12px; }
+.strength-stats b { font-variant-numeric: tabular-nums; }
+
+.side-orbat { background: var(--bg2); border: 1px solid var(--line); border-left: 4px solid; border-radius: 4px; padding: 8px 12px; margin-bottom: 12px; }
+.side-orbat > summary { cursor: pointer; padding: 2px 0 8px; font-size: 14px; }
+.side-orbat p { margin: 0 0 8px; }
+.side-vehicles > summary { cursor: pointer; color: var(--dim); margin: 4px 0 8px; }
+.orbat-table tbody tr.static { cursor: default; }
+.opview-background > summary { cursor: pointer; list-style: none; }
+.opview-background > summary::-webkit-details-marker { display: none; }
+.opview-background > summary h2 { display: inline; }
+.opview-background > summary h2::before { content: "▸ "; }
+.opview-background[open] > summary h2::before { content: "▾ "; }
+.opview-background > summary + * { margin-top: 10px; }
+/* On the Map view, centre over the map (not the side panel); on narrow windows dock it right, clear of the map toolbar. */
+.view-switch.on-map { left: calc((100% - 400px) / 2); }
+@media (max-width: 1400px) {
+  .view-switch.on-map { left: auto; right: 412px; transform: none; }
+}

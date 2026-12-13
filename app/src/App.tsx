@@ -16,6 +16,7 @@ import { OrbatModal } from "./ui/OrbatModal";
 import { UnitEditor } from "./ui/UnitEditor";
 import { VehicleLibrary } from "./ui/VehicleLibrary";
 import { SituationPanel } from "./ui/SituationPanel";
+import { OperationView } from "./ui/OperationView";
 import { DRAW_TOOLS, DrawModeSwitch, FrontlinePanel, KIND_LABEL, type FrontState, type FrontView } from "./ui/FrontlinePanel";
 
 const MIN_POINTS = { zone: 3, line: 2 } as const;
@@ -60,6 +61,9 @@ export function App() {
   const [drawMode, setDrawMode] = usePref<DrawMode>("fl.drawMode", "points");
   const [detail, setDetail] = usePref<number>("fl.detailPx", 3);
   const [frontView, setFrontView] = usePref<FrontView>("fl.view", "draw");
+  // Map (map + side panel) or Operation (whole-operation overview). The map stays mounted while hidden.
+  const [view, setView] = usePref<"map" | "operation">("c2.view", "map");
+  const onMap = view === "map";
 
   // One map tool at a time: starting any of measure / bearing / place unit / draw shape cancels the others.
   const startMeasure = useCallback((mode: MeasureMode, seed?: L.LatLng) => {
@@ -153,6 +157,27 @@ export function App() {
   }, [map, placing]);
 
   const showTab = useCallback((t: Tab) => setTab(t), []);
+
+  // Leaflet measured a hidden container while the Operation view was up: re-measure when the map comes back.
+  useEffect(() => {
+    if (onMap) map?.invalidateSize();
+    else {
+      setPlacingRaw(null);
+      setToolRaw(null);
+      startMeasure("off");
+    }
+  }, [onMap, map, startMeasure]);
+
+  /** From the Operation view: open a unit in the side panel and pan the map to it. */
+  const showUnitOnMap = (id: number) => {
+    setView("map");
+    s.select(id);
+    setTab("orbat");
+    requestAnimationFrame(() => {
+      map?.invalidateSize();
+      center(id);
+    });
+  };
 
   const startDraw = (t: DrawTool) => {
     setTab("frontline");
@@ -271,7 +296,12 @@ export function App() {
   return (
     <UiCtx.Provider value={ui}>
       <div className="app">
-        <div className="map-area">
+        <div className={`view-switch${onMap ? " on-map" : ""}`} role="tablist" aria-label="View">
+          <button role="tab" aria-selected={onMap} className={onMap ? "active" : ""} onClick={() => setView("map")}>Map</button>
+          <button role="tab" aria-selected={!onMap} className={!onMap ? "active" : ""} onClick={() => setView("operation")}>Operation</button>
+        </div>
+        {!onMap && <OperationView onShowUnit={showUnitOnMap} />}
+        <div className="map-area" hidden={!onMap}>
           <GameMap key={operation.map_id} mapDef={getMap(operation.map_id)} onReady={(m) => setMap(m)} measure={measure} onMeasureMode={startMeasure}>
             {placingBanner && <div className="banner">{placingBanner}</div>}
             {idleHint && <div className="banner">Nothing drawn yet — choose a shape in the panel (or right-click the map), then click points on the map</div>}
@@ -316,7 +346,7 @@ export function App() {
           />
           <UnitLayer map={map} visibleSides={visibleSides} />
         </div>
-        <aside className="panel">
+        <aside className="panel" hidden={!onMap}>
           <div className="opbar">
             <div className="grow">
               <b title={operation.name}>{operation.name}</b>

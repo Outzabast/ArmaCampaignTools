@@ -24,15 +24,13 @@ const TEMPLATE = `## Situation
 
 const snapName = (f: Frontline) => f.label || new Date(f.taken_at).toLocaleDateString([], { dateStyle: "medium" });
 
-export function SitrepPanel({ front, previous }: { front: Frontline; previous: Frontline | null }) {
+export const snapshotName = snapName;
+
+/** One side's SITREP for a snapshot, with the previous snapshot's to look back at. */
+export function SideSitrep({ front, previous, side }: { front: Frontline; previous: Frontline | null; side: Side }) {
   const s = useStore();
-  const find = (fid: number, side: Side) => s.sitreps.find((r) => r.frontline_id === fid && r.side === side);
+  const find = (fid: number, sd: Side) => s.sitreps.find((r) => r.frontline_id === fid && r.side === sd);
   return (
-    <div className="sitrep-panel">
-      <small className="hint sitrep-intro">
-        Each side's Zeus records where things stand at this snapshot: what happened, losses, and the intent for next session.
-      </small>
-      {SITREP_SIDES.map((side) => (
         <ReportCard
           key={`${front.id}.${side}`}
           title={SIDE_LABEL[side]}
@@ -48,7 +46,16 @@ export function SitrepPanel({ front, previous }: { front: Frontline; previous: F
           modalTitle={`SITREP — ${SIDE_LABEL[side]} — ${snapName(front)}`}
           previous={previous ? { label: `Previous: ${snapName(previous)}`, body: find(previous.id, side)?.body } : undefined}
         />
-      ))}
+  );
+}
+
+export function SitrepPanel({ front, previous }: { front: Frontline; previous: Frontline | null }) {
+  return (
+    <div className="sitrep-panel">
+      <small className="hint sitrep-intro">
+        Each side's Zeus records where things stand at this snapshot: what happened, losses, and the intent for next session.
+      </small>
+      {SITREP_SIDES.map((side) => <SideSitrep key={`${front.id}.${side}`} front={front} previous={previous} side={side} />)}
     </div>
   );
 }
