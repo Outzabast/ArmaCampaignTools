@@ -10,7 +10,7 @@ import * as d from "./db.ts";
 import { SIDE_DB, SIDE_IDS, SIDE_NAME, ZONE_NAME, azimuth, compass, describeSymbol, dist, grid, json, parsePoint, type SideId } from "./mcp-common.ts";
 import { registerZeusTools } from "./mcp-zeus.ts";
 import { contactLabel, imageResult, renderMap, resolveBox, viewArgs, type Marker } from "./map-view.ts";
-import { getTile } from "./tiles.ts";
+import { getTile, tileSourceStatus } from "./tiles.ts";
 import { getMap } from "../src/map/config.ts";
 import { buildTree, descendantIds, personnelTotal, rolledVehicles, vehicleTotal, type Totals, type Tree } from "../src/orbat/rollup.ts";
 import type { Frontline, Pt, Shape, Sitrep, Unit, UnitVehicle, VehicleType } from "../src/types.ts";
@@ -520,7 +520,9 @@ function buildServer(): McpServer {
       }
       const shapes = f && view.show_zones !== false ? f.shapes : [];
       const layer = view.layer ?? "topo";
-      const r = await renderMap({ map, box, layer, shapes, markers, getTile });
+      const r = await renderMap({ map, box, layer, shapes, markers, getTile }).catch((e) => {
+        throw new Error(`${e instanceof Error ? e.message : e}. ${tileSourceStatus()}`);
+      });
       return imageResult(r.image, {
         map: map.name,
         snapshot: f ? snapLabel(f) : null,

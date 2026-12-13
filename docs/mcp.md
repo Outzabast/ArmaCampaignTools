@@ -89,12 +89,14 @@ used:
 
 - The Worker's `/tiles` route (`worker/index.ts`) reads the edge cache, then the `TILES` R2 binding, then Atlas, and
   saves anything it fetched from Atlas to R2.
-- The container's renderer (`app/server/tiles.ts`) keeps a small in-memory cache, then reads R2 through its S3 API,
-  then Atlas, and also saves what it fetched to R2.
+- The container's renderer (`app/server/tiles.ts`) keeps a small in-memory cache, then asks `http://tiles.internal/<path>`,
+  which the Worker answers itself (`App.outboundByHost`, needs the `ContainerProxy` export) from the bucket or Atlas.
+  Fallbacks if that fails: R2 through its S3 API, then Atlas directly. When no tile loads, the tool's error names what
+  each source reported.
 
 Both use the key `atlas/<atlas map>/<layer>/<z>/<x>/<y>.webp`, so the bucket fills as the maps get used.
 
-The container needs an R2 API token (Object Read & Write on the bucket), set as Worker secrets `R2_ACCESS_KEY_ID` and
+The S3 fallback needs an R2 API token (Object Read & Write on the bucket), set as Worker secrets `R2_ACCESS_KEY_ID` and
 `R2_SECRET_ACCESS_KEY` (dashboard: Workers & Pages → arma-campaign-tools → Settings → Variables and Secrets, type
 Secret). The endpoint and bucket name are plain vars in `wrangler.jsonc`. Without the secrets the renderer skips R2
 and fetches from Atlas.

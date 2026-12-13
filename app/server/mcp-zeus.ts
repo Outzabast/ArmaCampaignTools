@@ -11,7 +11,7 @@ import { buildTree, descendantIds } from "../src/orbat/rollup.ts";
 import { VEHICLE_CATEGORIES, VEHICLE_STATUSES, type Frontline, type Pt, type Sitrep, type Unit, type UnitVehicle, type VehicleType } from "../src/types.ts";
 import { SIDE_NAME, describeSymbol, grid, json, parsePoint } from "./mcp-common.ts";
 import { imageResult, renderMap, resolveBox, viewArgs, type Marker } from "./map-view.ts";
-import { getTile } from "./tiles.ts";
+import { getTile, tileSourceStatus } from "./tiles.ts";
 import { getMap } from "../src/map/config.ts";
 
 // ---- sides: Zeus can also place units on the "unknown" side ----
@@ -228,7 +228,9 @@ export function registerZeusTools(server: McpServer) {
         }
       }
       const layer = view.layer ?? "topo";
-      const r = await renderMap({ map, box, layer, shapes: f && view.show_zones !== false ? f.shapes : [], markers, getTile });
+      const r = await renderMap({ map, box, layer, shapes: f && view.show_zones !== false ? f.shapes : [], markers, getTile }).catch((e) => {
+        throw new Error(`${e instanceof Error ? e.message : e}. ${tileSourceStatus()}`);
+      });
       return imageResult(r.image, {
         map: map.name,
         snapshot: f ? { snapshot_id: f.id, label: f.label, taken_at: f.taken_at } : null,

@@ -108,6 +108,7 @@ export async function renderMap({ map, box, layer, shapes, markers, getTile }: R
   const prefix = tilePrefix(map, layer);
   const jobs: Promise<sharp.OverlayOptions | null>[] = [];
   let missing = 0;
+  let firstError: string | undefined;
   for (let ty = ty0; ty <= ty1; ty++) {
     for (let tx = tx0; tx <= tx1; tx++) {
       jobs.push(
@@ -119,6 +120,7 @@ export async function renderMap({ map, box, layer, shapes, markers, getTile }: R
           })
           .catch((e) => {
             console.error("tile", e);
+            firstError ??= e instanceof Error ? e.message : String(e);
             missing++;
             return null;
           }),
@@ -126,7 +128,7 @@ export async function renderMap({ map, box, layer, shapes, markers, getTile }: R
     }
   }
   const tiles = (await Promise.all(jobs)).filter((t): t is sharp.OverlayOptions => t !== null);
-  if (!tiles.length) throw new Error("Could not load any map tiles for this view (tile source unreachable).");
+  if (!tiles.length) throw new Error(`Could not load any map tiles for this view. First error: ${firstError ?? "none (every tile was empty)"}`);
 
   const mosaic = await sharp({ create: { width: (tx1 - tx0 + 1) * T, height: (ty1 - ty0 + 1) * T, channels: 3, background: "#d9d9d9" } })
     .composite(tiles)
