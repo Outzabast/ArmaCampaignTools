@@ -57,7 +57,21 @@ CF-Access-Client-Id: <client id>
 CF-Access-Client-Secret: <client secret>
 ```
 
-For example, in Claude Code:
+### Claude Code cloud sessions
+
+The repo's `.mcp.json` declares `arma-c2` with no headers, and `.claude/settings.json` turns it on, so every cloud
+session on this repo loads it. The headers come from the cloud environment: under its Network secrets, add both for
+host `arma.williamfowle.com`, with no prefix:
+
+- `CF-Access-Client-Id`: the client id
+- `CF-Access-Client-Secret`: the client secret
+
+The environment's proxy adds them to every request to that host. Saving them also opens the host to the sandbox.
+
+### Claude Code on your own machine
+
+There's no proxy to add the headers, so add the server with them. A local-scope server overrides the one in
+`.mcp.json`:
 
 ```bash
 claude mcp add --transport http arma-c2 https://arma.williamfowle.com/mcp \
