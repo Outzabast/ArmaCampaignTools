@@ -8,6 +8,8 @@
 // - Everything else goes to the Node container (API + built client).
 
 import { Container, getContainer } from "@cloudflare/containers";
+// Needed for App.outboundByHost (the container's requests to tiles.internal are answered by the Worker).
+export { ContainerProxy } from "@cloudflare/containers";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
 interface Env {
@@ -107,32 +109,41 @@ async function accessAllowed(request: Request, env: Env): Promise<boolean> {
 const TILE_ORIGIN = "https://atlas.plan-ops.fr/data/1/maps";
 const TILE_HEADERS = { "content-type": "image/webp", "cache-control": "public, max-age=604800" };
 
-async function serveTile(path: string, env: Env, ctx: ExecutionContext): Promise<Response> {
-	if (!/^[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+\.webp$/.test(path)) {
-		return new Response("not found", { status: 404 });
+const TILE_PATH = /^[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+\.webp$/;
+
+/** A tile from the TILES bucket, or from Atlas (then saved to the bucket). `save` defers the bucket write when it can. */
+async function storedTile(path: string, env: Env, save: (p: Promise<unknown>) => void): Promise<Response> {
+	const stored = env.TILES ? await env.TILES.get(`atlas/${path}`).catch(() => null) : null;
+	if (stored) return new Response(stored.body, { headers: TILE_HEADERS });
+	const upstream = await fetch(`${TILE_ORIGIN}/${path}`);
+	if (!upstream.ok) return new Response(upstream.body, { status: upstream.status });
+	const bytes = await upstream.arrayBuffer();
+	if (env.TILES) {
+		save(env.TILES.put(`atlas/${path}`, bytes, { httpMetadata: { contentType: "image/webp" } }).catch((e) => console.error("R2 put", path, e)));
 	}
+	return new Response(bytes, { headers: TILE_HEADERS });
+}
+
+async function serveTile(path: string, env: Env, ctx: ExecutionContext): Promise<Response> {
+	if (!TILE_PATH.test(path)) return new Response("not found", { status: 404 });
 	const cache = caches.default;
 	const key = new Request(`${TILE_ORIGIN}/${path}`);
 	const hit = await cache.match(key);
 	if (hit) return hit;
-
-	const stored = env.TILES ? await env.TILES.get(`atlas/${path}`).catch(() => null) : null;
-	if (stored) {
-		const res = new Response(stored.body, { headers: TILE_HEADERS });
-		ctx.waitUntil(cache.put(key, res.clone()));
-		return res;
-	}
-
-	const upstream = await fetch(key);
-	if (!upstream.ok) return new Response(upstream.body, { status: upstream.status });
-	const bytes = await upstream.arrayBuffer();
-	if (env.TILES) {
-		ctx.waitUntil(env.TILES.put(`atlas/${path}`, bytes, { httpMetadata: { contentType: "image/webp" } }).catch((e) => console.error("R2 put", path, e)));
-	}
-	const res = new Response(bytes, { headers: TILE_HEADERS });
-	ctx.waitUntil(cache.put(key, res.clone()));
+	const res = await storedTile(path, env, (p) => ctx.waitUntil(p));
+	if (res.ok) ctx.waitUntil(cache.put(key, res.clone()));
 	return res;
 }
+
+// The container's map renderer (app/server/tiles.ts) asks http://tiles.internal/<path>; the Worker answers from the
+// bucket or Atlas, so the container needs neither R2 credentials nor its own route to Atlas.
+App.outboundByHost = {
+	"tiles.internal": async (req: Request, env: unknown) => {
+		const path = new URL(req.url).pathname.replace(/^\/+/, "");
+		if (!TILE_PATH.test(path)) return new Response("not found", { status: 404 });
+		return storedTile(path, env as Env, async (p) => void (await p));
+	},
+};
 
 export default {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {

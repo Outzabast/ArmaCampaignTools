@@ -42,6 +42,8 @@
 		"bindings": [{ "name": "APP", "class_name": "App" }]
 	},
 	"exports": {
-		"App": { "type": "durable-object", "storage": "sqlite" }
+		"App": { "type": "durable-object", "storage": "sqlite" },
+		// Lets the Worker answer the container's outbound requests (App.outboundByHost: map tiles).
+		"ContainerProxy": { "type": "worker" }
 	}
 }
