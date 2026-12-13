@@ -1,7 +1,13 @@
-# Commander MCP toolset
+# MCP toolsets
 
-`https://arma.williamfowle.com/mcp` is an MCP server (Streamable HTTP, stateless) that lets an AI agent command
-one side of an operation. The code is in `app/server/mcp.ts`.
+`https://arma.williamfowle.com/mcp` is an MCP server (Streamable HTTP, stateless) with two toolsets:
+
+- **Commander tools** (no prefix): command one side of an operation under fog of war. Code: `app/server/mcp.ts`.
+- **Zeus tools** (`zeus_` prefix): an unrestricted Zeus / admin toolset that sees every side and creates, edits and
+  deletes anything. Code: `app/server/mcp-zeus.ts`.
+
+Both are on the same endpoint, so an agent playing a commander can also see the Zeus tools. The server instructions
+tell it not to use them unless the user says so.
 
 ## Fog of war
 
@@ -16,7 +22,7 @@ Every tool takes `side` (`blufor`, `redfor` or `greenfor`): the side the agent c
 
 The data itself is shared, so this is a convention the tools keep, not a security boundary.
 
-## Tools
+## Commander tools
 
 | Tool | What it gives |
 |---|---|
@@ -36,6 +42,35 @@ Strength and losses are current totals; the app does not keep them per snapshot.
 Snapshots taken before unit positions were saved per snapshot carry `unit_positions_recorded: false`
 (`frontlines.positions_recorded`). For those, the tools give zones and SITREPs but no unit locations or contacts,
 and `compare_snapshots` skips unit changes.
+
+## Zeus tools
+
+No `side` argument and no fog of war. They call the same `app/server/db.ts` functions as the app's `/api` routes.
+
+| Tool | What it does |
+|---|---|
+| `zeus_get_operation` | Whole operation: background, alliances, every side's ORBAT tree with ids, symbols, own personnel and vehicles, positions; snapshot list |
+| `zeus_get_snapshot` | One snapshot: zones and lines (points in meters), every unit's position, every side's SITREP |
+| `zeus_get_library` | Vehicle type library, templates, maps, vehicle categories, symbol codes |
+| `zeus_create_operation` / `zeus_update_operation` | New operation; rename, background, alliances |
+| `zeus_create_unit` | New unit (catalog symbol fields or raw SIDC), or a whole subtree from a template; optionally on the map |
+| `zeus_update_unit` | Name, designation, symbol, personnel, notes, order, parent; side (top-level units, cascades) |
+| `zeus_move_units` | Place units in a snapshot (default latest), or take them off the map |
+| `zeus_set_unit_vehicles` | A unit's vehicles of one type by status (omitted statuses keep their count) |
+| `zeus_create_vehicle_type` / `zeus_update_vehicle_type` | Shared vehicle library |
+| `zeus_save_template` / `zeus_rename_template` | Save a unit subtree as a template |
+| `zeus_create_snapshot` / `zeus_update_snapshot` | New snapshot (copies the latest by default); label, time, replace all zones and lines |
+| `zeus_set_sitrep` | Any side's SITREP for a snapshot (overwrites) |
+
+### Deletes
+
+`zeus_delete_operation`, `zeus_delete_unit`, `zeus_remove_unit_vehicle`, `zeus_delete_vehicle_type`,
+`zeus_delete_template`, `zeus_delete_snapshot`, `zeus_delete_sitrep`.
+
+Each one is permanent. Its title says DELETE ... (permanent), and its description opens with a warning that nothing
+can be undone or restored and that the AI should only delete when the user asked for that deletion. It's marked
+`destructiveHint` and needs `confirm_permanent_delete: true`, or the call is refused. The result lists what went,
+including cascades: a unit takes all its subordinates, and a vehicle type is removed from every unit in every operation.
 
 ## Access
 

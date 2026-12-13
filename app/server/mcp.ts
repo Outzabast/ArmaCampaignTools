@@ -7,18 +7,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import * as d from "./db.ts";
-import { ECHELONS, HQTFD, SYMBOL_SETS } from "../src/orbat/catalog.ts";
+import { SIDE_DB, SIDE_IDS, SIDE_NAME, ZONE_NAME, azimuth, compass, describeSymbol, dist, grid, json, parsePoint, type SideId } from "./mcp-common.ts";
+import { registerZeusTools } from "./mcp-zeus.ts";
 import { buildTree, descendantIds, personnelTotal, rolledVehicles, vehicleTotal, type Totals, type Tree } from "../src/orbat/rollup.ts";
 import type { Frontline, Pt, Shape, Sitrep, Unit, UnitVehicle, VehicleType } from "../src/types.ts";
-
-// ---- sides ----
-
-const SIDE_IDS = ["blufor", "redfor", "greenfor"] as const;
-type SideId = (typeof SIDE_IDS)[number];
-// Stored side values (they also set the symbol affiliation): friend = BLUFOR, hostile = REDFOR, neutral = GREENFOR.
-const SIDE_DB: Record<SideId, string> = { blufor: "friend", redfor: "hostile", greenfor: "neutral" };
-const SIDE_NAME: Record<string, string> = { friend: "BLUFOR", hostile: "REDFOR", neutral: "GREENFOR", unknown: "Unknown" };
-const ZONE_NAME: Record<string, string> = { friend: "BLUFOR-held", hostile: "REDFOR-held", contested: "Contested" };
 
 const sideArg = z
   .enum(SIDE_IDS)
@@ -26,33 +18,7 @@ const sideArg = z
 const opArg = z.number().int().describe("Operation id (from list_operations).");
 const snapArg = z.number().int().optional().describe("Snapshot id (from list_snapshots). Omit for the latest snapshot.");
 
-// ---- geometry: Arma world meters, x = east, y = north ----
-
-/** Arma grid reference: 3 digits each (100 m) by default, 4 (10 m) or 5 (1 m) for more precision. */
-function grid(x: number, y: number, digits: 3 | 4 | 5 = 4): string {
-  const div = { 3: 100, 4: 10, 5: 1 }[digits];
-  const f = (v: number) => String(Math.max(0, Math.floor(v / div))).padStart(digits, "0");
-  return `${f(x)} ${f(y)}`;
-}
-
-/** Accepts "x, y" in meters or a grid reference like "062 068", "0624 0689", "062068" or "06240689". */
-function parsePoint(s: string): Pt {
-  const m = s.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
-  if (m) return [Number(m[1]), Number(m[2])];
-  const digits = s.replace(/[^\d]/g, "");
-  if (digits.length % 2 !== 0 || digits.length < 6 || digits.length > 10) {
-    throw new Error(`"${s}" is not "x, y" meters or an even-length 6-10 digit grid reference`);
-  }
-  const half = digits.length / 2;
-  const scale = 10 ** (5 - half);
-  // Centre of the grid square, so a coarse reference means "somewhere in this square".
-  return [Number(digits.slice(0, half)) * scale + scale / 2, Number(digits.slice(half)) * scale + scale / 2];
-}
-
-const dist = (a: Pt, b: Pt) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-const azimuth = (a: Pt, b: Pt) => ((Math.atan2(b[0] - a[0], b[1] - a[1]) * 180) / Math.PI + 360) % 360;
-const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-const compass = (deg: number) => COMPASS[Math.round(deg / 45) % 8];
+// ---- geometry ----
 
 function polygonArea(pts: Pt[]): number {
   let a = 0;
@@ -74,26 +40,6 @@ function thin(pts: Pt[], max: number): Pt[] {
   if (pts.length <= max) return pts;
   const step = (pts.length - 1) / (max - 1);
   return Array.from({ length: max }, (_, i) => pts[Math.round(i * step)]);
-}
-
-// ---- symbols ----
-
-const SET_LABEL = new Map(SYMBOL_SETS.map((s) => [s.code, s.label]));
-const ENTITY_LABEL = new Map(SYMBOL_SETS.flatMap((s) => s.entities.map(([code, label]) => [`${s.code}:${code}`, label] as const)));
-const ECHELON_LABEL = new Map(ECHELONS);
-const HQTFD_LABEL = new Map(HQTFD);
-
-/** What the map symbol says about a unit: its kind, size and whether it is a headquarters. */
-function describeSymbol(sidc: string) {
-  const set = sidc.substring(4, 6);
-  const hq = sidc.substring(7, 8);
-  const echelon = sidc.substring(8, 10);
-  const entity = sidc.substring(10, 16);
-  return {
-    type: ENTITY_LABEL.get(`${set}:${entity}`) ?? SET_LABEL.get(set) ?? "Unidentified",
-    echelon: echelon === "00" ? undefined : ECHELON_LABEL.get(echelon),
-    marker: hq === "0" ? undefined : HQTFD_LABEL.get(hq),
-  };
 }
 
 // ---- loading ----
@@ -226,8 +172,6 @@ function zones(f: Frontline) {
   return { totals_km2: { blufor_held: area("friend"), redfor_held: area("hostile"), contested: area("contested") }, shapes: out };
 }
 
-const json = (v: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(v, null, 1) }] });
-
 const FOG_NOTE =
   "You see your own side, and any side allied with it in this operation, in full. Other sides appear only as contacts: where a unit is and " +
   "what kind and size of unit it looks like. Their names, strength, losses, vehicles, orders and SITREPs are not available to you. " +
@@ -240,14 +184,21 @@ function buildServer(): McpServer {
     { name: "arma-campaign-c2", version: "1.0.0" },
     {
       instructions:
-        "Command one side of an Arma campaign operation. Start with list_operations, then get_operation_brief for your side. " +
+        "Two toolsets. The commander tools (no prefix) command one side of an Arma campaign operation: start with list_operations, " +
+        "then get_operation_brief for your side. The zeus_ tools are the Zeus / admin toolset: no side and no fog of war, they see " +
+        "everything and create, edit and delete operations, units, vehicles, templates, snapshots and SITREPs; start with zeus_get_operation. " +
+        "Every zeus_delete_ / zeus_remove_ tool is permanent and cannot be undone: only use one when the user asked for that deletion. " +
+        "If you are playing a commander, do not use the zeus_ tools unless the user tells you to. " +
         "Positions are Arma world meters (x east, y north) and grid references (4+4 digits = 10 m; 3+3 = 100 m). " +
         "A snapshot is the state of the battle at one moment: frontline zones, where every unit was, and each side's SITREP. " +
         "Strength and loss figures are the current totals, not per snapshot. " +
         "Some older snapshots have unit_positions_recorded: false; treat unit locations in those as unknown. " +
+        "The fog-of-war rule below applies to the commander tools: " +
         FOG_NOTE,
     },
   );
+
+  registerZeusTools(server);
 
   server.registerTool(
     "list_operations",

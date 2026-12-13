@@ -287,7 +287,7 @@ interface TemplateNode {
 
 const SIDC_DIGIT: Record<string, string> = { friend: "3", hostile: "6", neutral: "4", unknown: "1" };
 
-async function listTemplates() {
+export async function listTemplates() {
   return (await all(`SELECT * FROM unit_templates ORDER BY name COLLATE "C", id`)).map((r) => {
     const tree = JSON.parse(r.tree as string) as TemplateNode;
     const count = (n: TemplateNode): number => 1 + n.children.reduce((a, c) => a + count(c), 0);
@@ -369,7 +369,7 @@ async function currentPositions(operationId: number) {
   return Object.fromEntries(rows.map((u) => [u.id, [u.x, u.y]]));
 }
 
-const getFrontline = async (id: number, c: Queryable = pool) => {
+export const getFrontline = async (id: number, c: Queryable = pool) => {
   const r = await one("SELECT * FROM frontlines WHERE id = ?", [id], c);
   return r && parseFrontline(r);
 };
@@ -440,5 +440,22 @@ export async function setSitrep(frontlineId: number, side: string, b: Row) {
 export async function deleteSitrep(frontlineId: number, side: string) {
   await run("DELETE FROM sitreps WHERE frontline_id = ? AND side = ?", [frontlineId, side]);
 }
+
+// ---- lookups for the Zeus MCP tools ----
+
+export const getUnit = (id: number) => one("SELECT * FROM units WHERE id = ?", [id]);
+export const getUnitVehicle = (unitId: number, typeId: number) =>
+  one("SELECT * FROM unit_vehicles WHERE unit_id = ? AND vehicle_type_id = ?", [unitId, typeId]);
+export const listVehicleTypes = () => all(`SELECT * FROM vehicle_types ORDER BY category COLLATE "C", name COLLATE "C"`);
+export const getVehicleType = (id: number) => one("SELECT * FROM vehicle_types WHERE id = ?", [id]);
+export const getTemplate = (id: number) => one("SELECT id, name, side, created_at FROM unit_templates WHERE id = ?", [id]);
+
+/** What deleting a vehicle type takes with it: the units (in every operation) that hold it. */
+export const vehicleTypeUsage = (id: number) =>
+  all(
+    `SELECT u.operation_id, uv.unit_id, u.name AS unit_name, ${VEHICLE_STATUSES.map((c) => `uv.${c}`).join(", ")}
+     FROM unit_vehicles uv JOIN units u ON u.id = uv.unit_id WHERE uv.vehicle_type_id = ? ORDER BY u.operation_id, u.id`,
+    [id],
+  );
 
 export const close = () => pool.end();
