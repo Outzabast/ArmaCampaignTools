@@ -57,7 +57,19 @@ CF-Access-Client-Id: <client id>
 CF-Access-Client-Secret: <client secret>
 ```
 
-For example, in Claude Code:
+### Claude Code cloud sessions
+
+The repo's `.mcp.json` declares `arma-c2` and `.claude/settings.json` turns it on, so every cloud session on this
+repo loads it. The two Access headers come from the cloud environment's settings:
+
+- Client id: environment variable `ARMA_MCP_CLIENT_ID`, which `.mcp.json` sends as `CF-Access-Client-Id`.
+- Client secret: a network secret for host `arma.williamfowle.com`, header `CF-Access-Client-Secret`, no prefix.
+  The environment's proxy adds it to every request to that host, and saving it also lets the sandbox reach the host.
+
+### Claude Code on your own machine
+
+There's no proxy to add the headers, so add the server with them. A local-scope server overrides the one in
+`.mcp.json`:
 
 ```bash
 claude mcp add --transport http arma-c2 https://arma.williamfowle.com/mcp \

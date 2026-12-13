@@ -1,0 +1,11 @@
+{
+	"mcpServers": {
+		"arma-c2": {
+			"type": "http",
+			"url": "https://arma.williamfowle.com/mcp",
+			"headers": {
+				"CF-Access-Client-Id": "${ARMA_MCP_CLIENT_ID:-}"
+			}
+		}
+	}
+}
