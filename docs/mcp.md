@@ -59,14 +59,12 @@ CF-Access-Client-Secret: <client secret>
 
 ### Claude Code cloud sessions
 
-The repo's `.mcp.json` declares `arma-c2` with no headers, and `.claude/settings.json` turns it on, so every cloud
-session on this repo loads it. The headers come from the cloud environment: under its Network secrets, add both for
-host `arma.williamfowle.com`, with no prefix:
+The repo's `.mcp.json` declares `arma-c2` and `.claude/settings.json` turns it on, so every cloud session on this
+repo loads it. The two Access headers come from the cloud environment's settings:
 
-- `CF-Access-Client-Id`: the client id
-- `CF-Access-Client-Secret`: the client secret
-
-The environment's proxy adds them to every request to that host. Saving them also opens the host to the sandbox.
+- Client id: environment variable `ARMA_MCP_CLIENT_ID`, which `.mcp.json` sends as `CF-Access-Client-Id`.
+- Client secret: a network secret for host `arma.williamfowle.com`, header `CF-Access-Client-Secret`, no prefix.
+  The environment's proxy adds it to every request to that host, and saving it also lets the sandbox reach the host.
 
 ### Claude Code on your own machine
 
