@@ -26,6 +26,8 @@ export class App extends Container<Env> {
 	defaultPort = 8080;
 	sleepAfter = "15m";
 	private buildCheckedAt = 0;
+	/** Outcome of the last build check, returned in the x-c2-build-check header for diagnosing deploys. */
+	private lastCheck = "not checked yet";
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -34,7 +36,10 @@ export class App extends Container<Env> {
 
 	override async fetch(request: Request): Promise<Response> {
 		await this.replaceIfStale();
-		return super.fetch(request);
+		const res = await super.fetch(request);
+		const out = new Response(res.body, res);
+		out.headers.set("x-c2-build-check", this.lastCheck);
+		return out;
 	}
 
 	// A running container keeps its image until it stops, and regular use keeps it from idling out, so a new deploy
@@ -50,12 +55,17 @@ export class App extends Container<Env> {
 			// container is still serving. If it isn't running, this starts it, which is fine: we then check what came up.
 			const res = await this.containerFetch("http://container/api/health");
 			const { build } = (await res.json()) as { build?: string };
+			const stamp = new Date().toISOString();
 			if (build !== want) {
 				console.log(`container build ${build ?? "unknown"} != deployed ${want}: restarting`);
 				await this.destroy();
+				this.lastCheck = `${stamp} restarted: running ${build ?? "unknown"}, deployed ${want}`;
+			} else {
+				this.lastCheck = `${stamp} ok: ${build}`;
 			}
 		} catch (err) {
 			console.error("build check failed", err);
+			this.lastCheck = `${new Date().toISOString()} failed: ${err instanceof Error ? err.message : String(err)}`;
 		}
 	}
 }
