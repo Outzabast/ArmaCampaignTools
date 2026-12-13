@@ -68,6 +68,10 @@ export function Root() {
             await api.setSituation(current.id, body, author);
             await reload();
           },
+          saveAlliances: async (alliances) => {
+            await api.setAlliances(current.id, alliances);
+            await reload();
+          },
         }}
       >
         <StoreProvider key={current.id} operationId={current.id}>

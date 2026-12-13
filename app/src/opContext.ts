@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { Operation } from "./types";
+import type { Operation, Side } from "./types";
 
 interface OpCtxValue {
   operation: Operation;
@@ -7,6 +7,8 @@ interface OpCtxValue {
   switchOperation: () => void;
   /** Saves the operation's situation write-up; an empty body clears it. Rejects on failure. */
   saveSituation: (author: string, body: string) => Promise<void>;
+  /** Replaces the operation's allied side pairs. Rejects on failure. */
+  saveAlliances: (alliances: [Side, Side][]) => Promise<void>;
 }
 
 export const OpCtx = createContext<OpCtxValue | null>(null);

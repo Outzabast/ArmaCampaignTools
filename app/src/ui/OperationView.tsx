@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useOperation } from "../opContext";
 import { mapName } from "../map/config";
 import { addTotals, emptyTotals, personnelTotal, rolledVehicles, vehicleTotal, type Totals, type VehicleRow } from "../orbat/rollup";
@@ -32,6 +33,7 @@ export function OperationView({ onShowUnit }: { onShowUnit: (unitId: number) => 
             {s.frontlines.length === 1 ? "" : "s"}
           </small>
         </div>
+        <Alliances />
       </header>
 
       <section className="opview-section">
@@ -81,6 +83,37 @@ export function OperationView({ onShowUnit }: { onShowUnit: (unitId: number) => 
         <small className="hint opview-hint">Click a unit to open it on the map.</small>
         {sides.map((side) => <SideOrbat key={side} side={side} roots={roots(side)} onPick={onShowUnit} />)}
       </section>
+    </div>
+  );
+}
+
+const PAIRS: [Side, Side][] = [["friend", "neutral"], ["hostile", "neutral"], ["friend", "hostile"]];
+const pairKey = (p: [Side, Side]) => [...p].sort().join("+");
+
+/** Which sides fight together. Allied units are shown in full to their partners in the commander (MCP) tools. */
+function Alliances() {
+  const { operation, saveAlliances } = useOperation();
+  const [error, setError] = useState<string | null>(null);
+  const current = new Set(operation.alliances.map(pairKey));
+  const toggle = async (p: [Side, Side]) => {
+    const next = PAIRS.filter((q) => (pairKey(q) === pairKey(p) ? !current.has(pairKey(q)) : current.has(pairKey(q))));
+    try {
+      await saveAlliances(next);
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <div className="alliances" title="Allied sides see each other's units in full in the commander tools">
+      <span className="muted">Allied</span>
+      {PAIRS.map((p) => (
+        <label key={pairKey(p)} className={current.has(pairKey(p)) ? "on" : ""}>
+          <input type="checkbox" checked={current.has(pairKey(p))} onChange={() => void toggle(p)} />
+          {SIDE_LABEL[p[0]]} + {SIDE_LABEL[p[1]]}
+        </label>
+      ))}
+      {error && <span className="bad">{error}</span>}
     </div>
   );
 }

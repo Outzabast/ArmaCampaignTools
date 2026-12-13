@@ -25,6 +25,7 @@ export const api = {
   renameOperation: (id: number, name: string) => call<Operation>("PATCH", `/api/operations/${id}`, { name }),
   setSituation: (id: number, situation: string, situation_author: string) =>
     call<Operation>("PATCH", `/api/operations/${id}`, { situation, situation_author }),
+  setAlliances: (id: number, alliances: [Side, Side][]) => call<Operation>("PATCH", `/api/operations/${id}`, { alliances }),
   deleteOperation: (id: number) => call<void>("DELETE", `/api/operations/${id}`),
   state: (op: number) => call<State>("GET", `/api/operations/${op}/state`),
   createUnit: (op: number, u: Partial<Unit> & { template_id?: number }) => call<Unit>("POST", `/api/operations/${op}/units`, u),

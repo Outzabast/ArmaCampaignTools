@@ -10,6 +10,8 @@ Every tool takes `side` (`blufor`, `redfor` or `greenfor`): the side the agent c
 - Own side: full detail. Units, positions, strength, losses, vehicles, Zeus notes, SITREPs.
 - Other sides: map contacts only. Position plus what the symbol shows (unit type, echelon, HQ marker). No names,
   strength, losses, vehicles or SITREPs.
+- Allied sides: shown in full like your own (units, strength, positions). Set which sides are allied on the
+  Operation view (e.g. BLUFOR + GREENFOR when NAPA are partner forces).
 - Common knowledge: the operation background and the frontline zones.
 
 The data itself is shared, so this is a convention the tools keep, not a security boundary.
@@ -30,6 +32,10 @@ The data itself is shared, so this is a convention the tools keep, not a securit
 | `file_sitrep` | Writes the side's SITREP for a snapshot (refuses to overwrite unless asked) |
 
 Strength and losses are current totals; the app does not keep them per snapshot.
+
+Snapshots taken before unit positions were saved per snapshot carry `unit_positions_recorded: false`
+(`frontlines.positions_recorded`). For those, the tools give zones and SITREPs but no unit locations or contacts,
+and `compare_snapshots` skips unit changes.
 
 ## Access
 

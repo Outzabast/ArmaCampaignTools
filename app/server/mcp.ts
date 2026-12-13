@@ -157,6 +157,33 @@ function sideTotals(o: OpData, dbSide: string): Totals {
 
 const at = (f: Frontline, u: Unit): Pt | undefined => f.positions[String(u.id)];
 
+/** Snapshots from before positions were saved per snapshot hold positions filled in afterwards: not real history. */
+const recorded = (f: Frontline) => f.positions_recorded !== false;
+const NOT_RECORDED =
+  "Unit positions were not recorded for this snapshot (it predates per-snapshot positions). The zones and SITREPs are accurate; where units were is unknown.";
+
+/** Who a commander sees in full: their own side and any side the operation marks as allied with it. */
+function perspective(o: OpData, side: SideId) {
+  const me = SIDE_DB[side];
+  const allies = new Set<string>();
+  for (const [a, b] of (o.op.alliances as string[][] | undefined) ?? []) {
+    if (a === me) allies.add(b);
+    if (b === me) allies.add(a);
+  }
+  return {
+    me,
+    allies,
+    allyNames: [...allies].map((a) => SIDE_NAME[a]),
+    own: (u: Unit) => u.side === me,
+    allied: (u: Unit) => allies.has(u.side),
+    other: (u: Unit) => u.side !== me && !allies.has(u.side),
+  };
+}
+
+function allyUnitBrief(o: OpData, u: Unit, pos: Pt | undefined) {
+  return { side: SIDE_NAME[u.side], ...ownUnitBrief(o, u, pos) };
+}
+
 function ownUnitBrief(o: OpData, u: Unit, pos: Pt | undefined) {
   const parent = u.parent_id === null ? undefined : o.units.find((p) => p.id === u.parent_id);
   return {
@@ -202,8 +229,9 @@ function zones(f: Frontline) {
 const json = (v: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(v, null, 1) }] });
 
 const FOG_NOTE =
-  "You see your own side in full. Other sides appear only as contacts: where a unit is and what kind and size of unit it looks like. " +
-  "Their names, strength, losses, vehicles, orders and SITREPs are not available to you. Plan with that uncertainty, as a real commander would.";
+  "You see your own side, and any side allied with it in this operation, in full. Other sides appear only as contacts: where a unit is and " +
+  "what kind and size of unit it looks like. Their names, strength, losses, vehicles, orders and SITREPs are not available to you. " +
+  "Plan with that uncertainty, as a real commander would.";
 
 // ---- server ----
 
@@ -216,6 +244,7 @@ function buildServer(): McpServer {
         "Positions are Arma world meters (x east, y north) and grid references (4+4 digits = 10 m; 3+3 = 100 m). " +
         "A snapshot is the state of the battle at one moment: frontline zones, where every unit was, and each side's SITREP. " +
         "Strength and loss figures are the current totals, not per snapshot. " +
+        "Some older snapshots have unit_positions_recorded: false; treat unit locations in those as unknown. " +
         FOG_NOTE,
     },
   );
@@ -238,21 +267,31 @@ function buildServer(): McpServer {
     },
     async ({ operation_id, side }) => {
       const o = await load(operation_id);
-      const me = SIDE_DB[side];
+      const v = perspective(o, side);
+      const me = v.me;
       const latest = o.frontlines.at(-1);
       const contactsBySide: Record<string, number> = {};
-      if (latest) {
-        for (const u of o.units) if (u.side !== me && at(latest, u)) contactsBySide[SIDE_NAME[u.side]] = (contactsBySide[SIDE_NAME[u.side]] ?? 0) + 1;
+      if (latest && recorded(latest)) {
+        for (const u of o.units) if (v.other(u) && at(latest, u)) contactsBySide[SIDE_NAME[u.side]] = (contactsBySide[SIDE_NAME[u.side]] ?? 0) + 1;
       }
+      const firstRecorded = o.frontlines.find(recorded);
       return json({
         operation: { operation_id: o.op.id, name: o.op.name, map_id: o.op.map_id },
         you_command: SIDE_NAME[me],
+        allied_sides: v.allyNames,
         fog_of_war: FOG_NOTE,
         background: o.op.situation ? { author: o.op.situation_author || undefined, updated_at: o.op.situation_updated_at, text: o.op.situation } : "No background written yet.",
         your_strength: strength(sideTotals(o, me)),
         your_formations: (o.tree.children.get(null) ?? []).filter((u) => u.side === me).map((u) => ({ unit_id: u.id, name: u.name, ...describeSymbol(u.sidc) })),
-        snapshots: { count: o.frontlines.length, first: o.frontlines[0] ? snapLabel(o.frontlines[0]) : null, latest: latest ? snapLabel(latest) : null },
-        contacts_on_map_now: contactsBySide,
+        allied_strength: Object.fromEntries([...v.allies].map((a) => [SIDE_NAME[a], strength(sideTotals(o, a))])),
+        allied_formations: (o.tree.children.get(null) ?? []).filter(v.allied).map((u) => ({ unit_id: u.id, side: SIDE_NAME[u.side], name: u.name, ...describeSymbol(u.sidc) })),
+        snapshots: {
+          count: o.frontlines.length,
+          first: o.frontlines[0] ? snapLabel(o.frontlines[0]) : null,
+          latest: latest ? snapLabel(latest) : null,
+          unit_positions_recorded_from: firstRecorded ? snapLabel(firstRecorded) : null,
+        },
+        contacts_on_map_now: latest && !recorded(latest) ? NOT_RECORDED : contactsBySide,
         frontline_now: latest ? zones(latest).totals_km2 : null,
       });
     },
@@ -262,19 +301,22 @@ function buildServer(): McpServer {
     "list_snapshots",
     {
       title: "List snapshots",
-      description: "The snapshot timeline, oldest first: id, label, time, whether your side filed a SITREP, how many of your units and how many contacts were on the map.",
+      description:
+        "The snapshot timeline, oldest first: id, label, time, whether unit positions were recorded, whether your side filed a SITREP, " +
+        "how many of your units and how many contacts were on the map.",
       inputSchema: { operation_id: opArg, side: sideArg },
       annotations: { readOnlyHint: true },
     },
     async ({ operation_id, side }) => {
       const o = await load(operation_id);
-      const me = SIDE_DB[side];
+      const v = perspective(o, side);
       return json(
         o.frontlines.map((f) => ({
           ...snapLabel(f),
-          your_sitrep_filed: o.sitreps.some((r) => r.frontline_id === f.id && r.side === me),
-          your_units_on_map: o.units.filter((u) => u.side === me && at(f, u)).length,
-          contacts_on_map: o.units.filter((u) => u.side !== me && at(f, u)).length,
+          unit_positions_recorded: recorded(f),
+          your_sitrep_filed: o.sitreps.some((r) => r.frontline_id === f.id && r.side === v.me),
+          your_units_on_map: recorded(f) ? o.units.filter((u) => v.own(u) && at(f, u)).length : null,
+          contacts_on_map: recorded(f) ? o.units.filter((u) => v.other(u) && at(f, u)).length : null,
         })),
       );
     },
@@ -285,25 +327,41 @@ function buildServer(): McpServer {
     {
       title: "Snapshot (situation map)",
       description:
-        "The battle at one moment: frontline zones and front line, every one of your units on the map with its grid and strength, " +
-        "your units held off the map, observed enemy and other contacts, and your side's SITREP for this snapshot. Defaults to the latest.",
+        "The battle at one moment: frontline zones and front line, every one of your units (and allied units) on the map with its grid and strength, " +
+        "your units held off the map, observed enemy and other contacts, and your side's SITREP for this snapshot. Defaults to the latest. " +
+        "For snapshots whose unit positions were not recorded, units are listed without locations and contacts are omitted.",
       inputSchema: { operation_id: opArg, side: sideArg, snapshot_id: snapArg },
       annotations: { readOnlyHint: true },
     },
     async ({ operation_id, side, snapshot_id }) => {
       const o = await load(operation_id);
-      const me = SIDE_DB[side];
+      const v = perspective(o, side);
       const f = pickSnapshot(o, snapshot_id);
-      const mine = o.units.filter((u) => u.side === me);
-      const sitrep = o.sitreps.find((r) => r.frontline_id === f.id && r.side === me);
-      return json({
+      const mine = o.units.filter(v.own);
+      const sitrep = o.sitreps.find((r) => r.frontline_id === f.id && r.side === v.me);
+      const base = {
         snapshot: snapLabel(f),
         is_latest: f.id === o.frontlines.at(-1)!.id,
+        unit_positions_recorded: recorded(f),
         frontline: zones(f),
+      };
+      const report = sitrep ? { author: sitrep.author || undefined, updated_at: sitrep.updated_at, text: sitrep.body } : null;
+      if (!recorded(f)) {
+        return json({
+          ...base,
+          note: NOT_RECORDED,
+          your_units: mine.map((u) => ownUnitBrief(o, u, undefined)),
+          allied_units: o.units.filter(v.allied).map((u) => allyUnitBrief(o, u, undefined)),
+          your_sitrep: report,
+        });
+      }
+      return json({
+        ...base,
         your_units_on_map: mine.filter((u) => at(f, u)).map((u) => ownUnitBrief(o, u, at(f, u))),
         your_units_off_map: mine.filter((u) => !at(f, u)).map((u) => ({ unit_id: u.id, name: u.name, ...describeSymbol(u.sidc) })),
-        contacts: o.units.filter((u) => u.side !== me && at(f, u)).map((u) => contact(u, at(f, u)!)),
-        your_sitrep: sitrep ? { author: sitrep.author || undefined, updated_at: sitrep.updated_at, text: sitrep.body } : null,
+        allied_units_on_map: o.units.filter((u) => v.allied(u) && at(f, u)).map((u) => allyUnitBrief(o, u, at(f, u))),
+        contacts: o.units.filter((u) => v.other(u) && at(f, u)).map((u) => contact(u, at(f, u)!)),
+        your_sitrep: report,
       });
     },
   );
@@ -314,7 +372,8 @@ function buildServer(): McpServer {
       title: "What changed between snapshots",
       description:
         "Changes from one snapshot to another: territory gained or lost, which of your units moved (how far, which way) or came on or off the map, " +
-        "and which contacts appeared, disappeared or moved. Defaults to the previous snapshot compared with the latest.",
+        "and which contacts appeared, disappeared or moved. Defaults to the previous snapshot compared with the latest. " +
+        "Unit changes are left out when either snapshot's unit positions were not recorded.",
       inputSchema: {
         operation_id: opArg,
         side: sideArg,
@@ -326,7 +385,7 @@ function buildServer(): McpServer {
     },
     async ({ operation_id, side, from_snapshot_id, to_snapshot_id, min_move_m }) => {
       const o = await load(operation_id);
-      const me = SIDE_DB[side];
+      const v = perspective(o, side);
       const to = pickSnapshot(o, to_snapshot_id);
       const toIdx = o.frontlines.findIndex((f) => f.id === to.id);
       const from = from_snapshot_id !== undefined ? pickSnapshot(o, from_snapshot_id) : o.frontlines[toIdx - 1];
@@ -347,20 +406,26 @@ function buildServer(): McpServer {
         if (a) return { change: "gone from map", last_seen: grid(a[0], a[1]) };
         return null;
       };
-      const mine = o.units.filter((u) => u.side === me).flatMap((u) => {
+      const delta = (k: keyof typeof za) => +(zb[k] - za[k]).toFixed(2);
+      const territory = { before: za, after: zb, change: { blufor_held: delta("blufor_held"), redfor_held: delta("redfor_held"), contested: delta("contested") } };
+      if (!recorded(from) || !recorded(to)) {
+        const missing = [from, to].filter((f) => !recorded(f)).map((f) => f.id);
+        return json({ from: snapLabel(from), to: snapLabel(to), territory_km2: territory, units: `Not compared: unit positions were not recorded for snapshot ${missing.join(" and ")}.` });
+      }
+      const named = (u: Unit) => {
         const c = change(u);
         return c ? [{ unit_id: u.id, name: u.name, ...c }] : [];
-      });
-      const theirs = o.units.filter((u) => u.side !== me).flatMap((u) => {
+      };
+      const theirs = o.units.filter(v.other).flatMap((u) => {
         const c = change(u);
         return c ? [{ contact_id: u.id, side: SIDE_NAME[u.side], ...describeSymbol(u.sidc), ...c }] : [];
       });
-      const delta = (k: keyof typeof za) => +(zb[k] - za[k]).toFixed(2);
       return json({
         from: snapLabel(from),
         to: snapLabel(to),
-        territory_km2: { before: za, after: zb, change: { blufor_held: delta("blufor_held"), redfor_held: delta("redfor_held"), contested: delta("contested") } },
-        your_units: mine,
+        territory_km2: territory,
+        your_units: o.units.filter(v.own).flatMap(named),
+        allied_units: o.units.filter(v.allied).flatMap((u) => named(u).map((c) => ({ side: SIDE_NAME[u.side], ...c }))),
         contacts: theirs,
       });
     },
@@ -373,12 +438,18 @@ function buildServer(): McpServer {
       description:
         "Your side's full order of battle as a tree: every unit with its type, size, personnel (active / wounded / KIA / MIA) and vehicles, " +
         "rolled up through its subordinates, plus Zeus notes. Figures are current totals.",
-      inputSchema: { operation_id: opArg, side: sideArg, include_vehicles: z.boolean().optional().describe("List vehicles by type for each unit (default false: totals only).") },
+      inputSchema: {
+        operation_id: opArg,
+        side: sideArg,
+        include_vehicles: z.boolean().optional().describe("List vehicles by type for each unit (default false: totals only)."),
+        include_allies: z.boolean().optional().describe("Also list allied sides' formations (default false)."),
+      },
       annotations: { readOnlyHint: true },
     },
-    async ({ operation_id, side, include_vehicles }) => {
+    async ({ operation_id, side, include_vehicles, include_allies }) => {
       const o = await load(operation_id);
-      const me = SIDE_DB[side];
+      const v = perspective(o, side);
+      const me = v.me;
       const node = (u: Unit): unknown => ({
         unit_id: u.id,
         name: u.name,
@@ -389,31 +460,40 @@ function buildServer(): McpServer {
         notes: u.notes || undefined,
         subordinates: (o.tree.children.get(u.id) ?? []).map(node),
       });
-      return json({ side: SIDE_NAME[me], totals: strength(sideTotals(o, me)), formations: (o.tree.children.get(null) ?? []).filter((u) => u.side === me).map(node) });
+      const roots = o.tree.children.get(null) ?? [];
+      return json({
+        side: SIDE_NAME[me],
+        totals: strength(sideTotals(o, me)),
+        formations: roots.filter(v.own).map(node),
+        allies: include_allies
+          ? [...v.allies].map((a) => ({ side: SIDE_NAME[a], totals: strength(sideTotals(o, a)), formations: roots.filter((u) => u.side === a).map(node) }))
+          : v.allies.size ? `Allied: ${v.allyNames.join(", ")}. Pass include_allies: true to list their formations.` : undefined,
+      });
     },
   );
 
   server.registerTool(
     "get_unit",
     {
-      title: "One of your units",
+      title: "One of your (or an allied) unit",
       description:
-        "Full detail on one of your units: type, chain of command, subordinates, personnel and vehicles by type (own and including subordinates), " +
-        "Zeus notes, and its position in every snapshot. Only works for your own side's units.",
+        "Full detail on one of your units or an allied side's unit: type, chain of command, subordinates, personnel and vehicles by type " +
+        "(own and including subordinates), Zeus notes, and its position in every snapshot. Enemy units are not available.",
       inputSchema: { operation_id: opArg, side: sideArg, unit_id: z.number().int().describe("Unit id from get_snapshot or get_orbat.") },
       annotations: { readOnlyHint: true },
     },
     async ({ operation_id, side, unit_id }) => {
       const o = await load(operation_id);
-      const me = SIDE_DB[side];
+      const v = perspective(o, side);
       const u = o.units.find((x) => x.id === unit_id);
       if (!u) throw new Error(`No unit ${unit_id} in this operation.`);
-      if (u.side !== me) throw new Error(`Unit ${unit_id} is not one of yours. Other sides' units are only visible as contacts in get_snapshot.`);
+      if (v.other(u)) throw new Error(`Unit ${unit_id} is not yours or an ally's. Other sides' units are only visible as contacts in get_snapshot.`);
       const chain: { unit_id: number; name: string }[] = [];
       for (let p = o.units.find((x) => x.id === u.parent_id); p; p = o.units.find((x) => x.id === p!.parent_id)) chain.push({ unit_id: p.id, name: p.name });
       const own = o.tree.own.get(u.id)!;
       return json({
         unit_id: u.id,
+        side: SIDE_NAME[u.side],
         name: u.name,
         designation: u.designation || undefined,
         ...describeSymbol(u.sidc),
@@ -425,7 +505,7 @@ function buildServer(): McpServer {
         notes: u.notes || undefined,
         positions: o.frontlines.map((f) => {
           const p = at(f, u);
-          return { ...snapLabel(f), grid: p ? grid(p[0], p[1]) : "off map" };
+          return { ...snapLabel(f), grid: !recorded(f) ? "not recorded" : p ? grid(p[0], p[1]) : "off map" };
         }),
         subordinate_count_all_levels: descendantIds(o.tree, u.id).length,
       });

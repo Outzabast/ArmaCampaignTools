@@ -347,3 +347,8 @@ h4 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
 @media (max-width: 1400px) {
   .view-switch.on-map { left: auto; right: 412px; transform: none; }
 }
+.opview-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.alliances { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.alliances label { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; color: var(--dim); }
+.alliances label.on { border-color: var(--accent); color: var(--fg); background: rgba(61,139,253,.15); }
+.alliances input { margin: 0; }

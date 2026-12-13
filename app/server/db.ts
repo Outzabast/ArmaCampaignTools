@@ -118,6 +118,11 @@ CREATE TABLE IF NOT EXISTS unit_templates (
   tree       TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT ${NOW}
 );
+-- Added after launch.
+-- alliances: allied side pairs, e.g. [["friend","neutral"]]; an allied side's units are shown in full to its partners.
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS alliances TEXT NOT NULL DEFAULT '[]';
+-- false for snapshots whose unit positions were filled in afterwards rather than recorded at the time.
+ALTER TABLE frontlines ADD COLUMN IF NOT EXISTS positions_recorded BOOLEAN NOT NULL DEFAULT TRUE;
 `);
   } finally {
     c.release();
@@ -134,25 +139,37 @@ const UNIT_FIELDS = [
   "pers_active", "pers_wounded", "pers_kia", "pers_mia", "notes", "sort",
 ] as const;
 
-export function listOperations() {
-  return all(
+const parseOperation = (r: Row | undefined) => r && { ...r, alliances: JSON.parse((r.alliances as string) || "[]") };
+
+export async function listOperations() {
+  return (await all(
     `SELECT o.*,
        (SELECT COUNT(*)::int FROM units u WHERE u.operation_id = o.id) AS unit_count,
        (SELECT COUNT(*)::int FROM frontlines f WHERE f.operation_id = o.id) AS snapshot_count
      FROM operations o ORDER BY o.id`,
-  );
+  )).map(parseOperation);
 }
 
-const getOperation = (id: number) => one("SELECT * FROM operations WHERE id = ?", [id]);
+const getOperation = async (id: number) => parseOperation(await one("SELECT * FROM operations WHERE id = ?", [id]));
 
 export async function createOperation(b: Row) {
   const name = String(b.name ?? "").trim();
   if (!name) throw new Error("name required");
-  return one("INSERT INTO operations (name, map_id) VALUES (?, ?) RETURNING *", [name, String(b.map_id ?? "vt7")]);
+  return parseOperation(await one("INSERT INTO operations (name, map_id) VALUES (?, ?) RETURNING *", [name, String(b.map_id ?? "vt7")]));
 }
 
 export async function updateOperation(id: number, b: Row) {
   if (typeof b.name === "string" && b.name.trim()) await run("UPDATE operations SET name = ? WHERE id = ?", [b.name.trim(), id]);
+  if (Array.isArray(b.alliances)) {
+    const pairs = b.alliances.map((p) => {
+      if (!Array.isArray(p) || p.length !== 2 || p[0] === p[1] || !p.every((x) => (SIDES as readonly unknown[]).includes(x))) {
+        throw new Error("alliances must be pairs of two different sides");
+      }
+      return [...p].sort() as string[];
+    });
+    const unique = [...new Map(pairs.map((p) => [p.join("+"), p])).values()];
+    await run("UPDATE operations SET alliances = ? WHERE id = ?", [JSON.stringify(unique), id]);
+  }
   if (typeof b.situation === "string") {
     const has = b.situation.trim() !== "";
     await run(

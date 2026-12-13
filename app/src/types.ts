@@ -75,6 +75,8 @@ export interface Frontline {
   shapes: Shape[];
   /** Where each unit was at this snapshot, by unit id; units not listed are off the map. */
   positions: Record<string, Pt>;
+  /** False when the positions were filled in later (snapshots from before positions were saved per snapshot). */
+  positions_recorded: boolean;
 }
 
 export interface Sitrep {
@@ -93,6 +95,8 @@ export interface Operation {
   situation: string;
   situation_author: string;
   situation_updated_at: string | null;
+  /** Allied side pairs; an allied side's units are shown in full to its partners in the commander tools. */
+  alliances: [Side, Side][];
   unit_count: number;
   snapshot_count: number;
 }
