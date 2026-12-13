@@ -5,17 +5,21 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n api,web -c blue,green \"npm:server\" \"vite\"",
-    "server": "node server/index.ts",
-    "build": "tsc --noEmit && vite build"
+    "server": "node --env-file-if-exists=.env server/index.ts",
+    "start": "node server/index.ts",
+    "build": "tsc --noEmit && vite build",
+    "migrate-sqlite": "node --env-file-if-exists=.env scripts/migrate-sqlite.ts"
   },
   "dependencies": {
     "leaflet": "1.9.4",
     "milsymbol": "^3.0.2",
+    "pg": "^8.23.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@types/leaflet": "^1.9.12",
+    "@types/pg": "^8.23.1",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",

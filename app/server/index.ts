@@ -1,7 +1,14 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as d from "./db.ts";
 
 const PORT = Number(process.env.PORT ?? 3001);
+// Local dev binds to loopback; the container sets HOST=0.0.0.0.
+const HOST = process.env.HOST ?? "127.0.0.1";
+// The built client (vite build). In dev Vite serves it instead and proxies /api here.
+const DIST = fileURLToPath(new URL("../dist/", import.meta.url));
 
 async function readJson(req: IncomingMessage): Promise<d.Row> {
   const chunks: Buffer[] = [];
@@ -15,7 +22,7 @@ function send(res: ServerResponse, status: number, body?: unknown) {
   res.end(body === undefined ? "" : JSON.stringify(body));
 }
 
-type Handler = (m: RegExpMatchArray, body: d.Row) => unknown;
+type Handler = (m: RegExpMatchArray, body: d.Row) => unknown | Promise<unknown>;
 const routes: [string, RegExp, Handler][] = [];
 const route = (method: string, path: string, h: Handler) =>
   routes.push([method, new RegExp(`^${path.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`), h]);
@@ -63,18 +70,48 @@ route("PUT", "/api/frontlines/:id/sitreps/:side", (m, b) => {
 });
 route("DELETE", "/api/frontlines/:id/sitreps/:side", (m) => d.deleteSitrep(Number(m.groups!.id), m.groups!.side));
 
+route("GET", "/api/health", () => ({ ok: true }));
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+  ".png": "image/png", ".webp": "image/webp", ".json": "application/json", ".ico": "image/x-icon", ".woff2": "font/woff2",
+};
+
+/** Built client files; any other path gets index.html so the single-page app loads. */
+async function serveStatic(res: ServerResponse, path: string) {
+  const file = normalize(join(DIST, decodeURIComponent(path)));
+  const target = file.startsWith(DIST) && extname(file) !== "" ? file : join(DIST, "index.html");
+  try {
+    const body = await readFile(target);
+    // Vite fingerprints everything under assets/, so those can be cached for good.
+    const cache = path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache";
+    res.writeHead(200, { "Content-Type": TYPES[extname(target)] ?? "application/octet-stream", "Cache-Control": cache });
+    res.end(body);
+  } catch {
+    res.writeHead(404, { "Content-Type": "text/plain" });
+    res.end("not found");
+  }
+}
+
+await d.init();
+
 createServer(async (req, res) => {
   const path = (req.url ?? "").split("?")[0];
+  if (!path.startsWith("/api/")) {
+    if (req.method === "GET" || req.method === "HEAD") return serveStatic(res, path);
+    return send(res, 404, { error: "not found" });
+  }
   for (const [method, re, handler] of routes) {
     if (req.method !== method) continue;
     const m = path.match(re);
     if (!m) continue;
     try {
-      const out = handler(m, method === "GET" || method === "DELETE" ? {} : await readJson(req));
+      const out = await handler(m, method === "GET" || method === "DELETE" ? {} : await readJson(req));
       return send(res, out === undefined ? 204 : 200, out);
     } catch (e) {
+      console.error(req.method, path, e);
       return send(res, 400, { error: (e as Error).message });
     }
   }
   send(res, 404, { error: "not found" });
-}).listen(PORT, "127.0.0.1", () => console.log(`C2 API on http://127.0.0.1:${PORT}`));
+}).listen(PORT, HOST, () => console.log(`C2 on http://${HOST}:${PORT}`));
