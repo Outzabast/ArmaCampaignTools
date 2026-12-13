@@ -1,5 +1,4 @@
 import L from "leaflet";
-import { WORLD_SIZE } from "./config";
 
 const STEPS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
 const MIN_PX = 70; // keep grid lines at least this far apart on screen
@@ -7,6 +6,10 @@ const MIN_PX = 70; // keep grid lines at least this far apart on screen
 /** Canvas grid in Arma meters. Labels are meters/100 (the 3-digit grid numbers Arma shows). */
 export class ArmaGrid extends L.Layer {
   private canvas?: HTMLCanvasElement;
+
+  constructor(private worldSize: number) {
+    super();
+  }
 
   onAdd(map: L.Map): this {
     const canvas = (this.canvas = L.DomUtil.create("canvas", "arma-grid leaflet-zoom-hide") as HTMLCanvasElement);
@@ -25,6 +28,7 @@ export class ArmaGrid extends L.Layer {
 
   private redraw = () => {
     const map = this._map;
+    const WORLD_SIZE = this.worldSize;
     const canvas = this.canvas;
     if (!map || !canvas) return;
 

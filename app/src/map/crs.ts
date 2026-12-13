@@ -1,10 +1,12 @@
 import L from "leaflet";
-import { FACTOR, WORLD_TOP } from "./config";
+import type { MapDef } from "./config";
 
-// Leaflet's "lat" is Arma Y (north) and "lng" is Arma X (east). Pixel y grows downward, tile row 0 is north.
-export const ArmaCRS: L.CRS = L.Util.extend({}, L.CRS.Simple, {
-  transformation: new L.Transformation(FACTOR, 0, -FACTOR, FACTOR * WORLD_TOP),
-});
+// Leaflet's "lat" is Arma Y (north) and "lng" is Arma X (east). Pixel y grows downward, tile row 0 is north,
+// so the top edge of the tile grid is world Y = worldSize.
+export const armaCRS = (m: MapDef): L.CRS =>
+  L.Util.extend({}, L.CRS.Simple, {
+    transformation: new L.Transformation(m.factor, 0, -m.factor, m.factor * m.worldSize),
+  });
 
 export const toLatLng = (x: number, y: number) => L.latLng(y, x);
 export const fromLatLng = (ll: L.LatLng) => ({ x: ll.lng, y: ll.lat });

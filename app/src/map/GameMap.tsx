@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import L from "leaflet";
-import { ArmaCRS } from "./crs";
+import { armaCRS } from "./crs";
 import { ArmaGrid } from "./GridLayer";
 import { MeasureTool, type MeasureMode } from "./MeasureTool";
-import { MAX_NATIVE_ZOOM, MAX_ZOOM, MIN_ZOOM, TILE_LAYERS, TILE_SIZE, WORLD_SIZE } from "./config";
+import { MIN_ZOOM, OVERZOOM, type MapDef } from "./config";
 
 export interface MeasureRequest {
   mode: MeasureMode;
@@ -13,13 +13,17 @@ export interface MeasureRequest {
 }
 
 interface Props {
+  /** The operation's map. Fixed for the component's lifetime: give it a key per map. */
+  mapDef: MapDef;
   onReady?: (map: L.Map, measure: MeasureTool) => void;
   measure: MeasureRequest;
   onMeasureMode: (mode: MeasureMode) => void;
   children?: ReactNode;
 }
 
-export function GameMap({ onReady, measure, onMeasureMode, children }: Props) {
+export function GameMap({ mapDef, onReady, measure, onMeasureMode, children }: Props) {
+  const { worldSize: WORLD_SIZE, layers: TILE_LAYERS } = mapDef;
+  const MAX_ZOOM = mapDef.maxNativeZoom + OVERZOOM;
   const el = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map>();
   const tilesRef = useRef<Record<string, L.TileLayer>>({});
@@ -32,7 +36,7 @@ export function GameMap({ onReady, measure, onMeasureMode, children }: Props) {
 
   useEffect(() => {
     const map = L.map(el.current!, {
-      crs: ArmaCRS,
+      crs: armaCRS(mapDef),
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
       zoomSnap: 0.25,
@@ -44,9 +48,9 @@ export function GameMap({ onReady, measure, onMeasureMode, children }: Props) {
 
     for (const def of TILE_LAYERS) {
       tilesRef.current[def.id] = L.tileLayer(def.url, {
-        tileSize: TILE_SIZE,
+        tileSize: mapDef.tileSize,
         minNativeZoom: MIN_ZOOM,
-        maxNativeZoom: MAX_NATIVE_ZOOM,
+        maxNativeZoom: mapDef.maxNativeZoom,
         maxZoom: MAX_ZOOM,
         noWrap: true,
         // Tiles are indexed from the NW corner; Leaflet's CRS.Simple y already runs downward in tile space.
@@ -55,7 +59,7 @@ export function GameMap({ onReady, measure, onMeasureMode, children }: Props) {
     }
     tilesRef.current[TILE_LAYERS[0].id].addTo(map);
 
-    gridRef.current = new ArmaGrid().addTo(map);
+    gridRef.current = new ArmaGrid(WORLD_SIZE).addTo(map);
     measureRef.current = new MeasureTool(map);
     map.fitBounds([[0, 0], [WORLD_SIZE, WORLD_SIZE]]);
     map.on("mousemove", (e: L.LeafletMouseEvent) => setCursor({ x: e.latlng.lng, y: e.latlng.lat }));

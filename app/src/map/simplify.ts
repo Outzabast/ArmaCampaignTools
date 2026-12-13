@@ -1,5 +1,4 @@
 import L from "leaflet";
-import { FACTOR } from "./config";
 import type { Pt } from "../types";
 
 interface XY {
@@ -42,7 +41,8 @@ export function rdpIndices(pts: XY[], tolerance: number): number[] {
 }
 
 /** World meters represented by one screen pixel at the map's current zoom. */
-export const metersPerPixel = (map: L.Map) => 1 / (FACTOR * Math.pow(2, map.getZoom()));
+// Measured from the map itself, so it holds for every map's CRS scale.
+export const metersPerPixel = (map: L.Map) => map.containerPointToLatLng([1, 0]).lng - map.containerPointToLatLng([0, 0]).lng;
 
 /** Reduce a shape's vertex count. Zones are treated as closed rings so the seam point isn't special. */
 export function simplifyPoints(points: Pt[], toleranceMeters: number, closed: boolean): Pt[] {

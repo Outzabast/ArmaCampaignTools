@@ -43,11 +43,11 @@ async function accessAllowed(request: Request, env: Env): Promise<boolean> {
 	}
 }
 
-// Layer id (124 topo, 297 aerial) and z/x/y follow /tiles/, as the client requests them.
-const TILE_ORIGIN = "https://atlas.plan-ops.fr/data/1/maps/124";
+// The client requests /tiles/<atlas map>/<layer>/{z}/{x}/{y}.webp (see app/src/map/config.ts).
+const TILE_ORIGIN = "https://atlas.plan-ops.fr/data/1/maps";
 
 async function serveTile(request: Request, path: string, ctx: ExecutionContext): Promise<Response> {
-	if (!/^[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+\.webp$/.test(path)) {
+	if (!/^[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+\.webp$/.test(path)) {
 		return new Response("not found", { status: 404 });
 	}
 	const cache = caches.default;

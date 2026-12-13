@@ -7,7 +7,7 @@ import { FrontlineLayer, SHAPE_COLOR, hitTestShape, type DrawControl, type DrawM
 import { metersPerPixel, simplifyPoints } from "./map/simplify";
 import { useStore } from "./store";
 import { useOperation } from "./opContext";
-import { mapName } from "./map/config";
+import { getMap, mapName } from "./map/config";
 import { SIDES, SIDE_LABEL, type Side, type ShapeKind } from "./types";
 import { UiCtx, type MenuItem, type Placing, type Tab } from "./ui/common";
 import { ContextMenu } from "./ui/ContextMenu";
@@ -272,7 +272,7 @@ export function App() {
     <UiCtx.Provider value={ui}>
       <div className="app">
         <div className="map-area">
-          <GameMap onReady={(m) => setMap(m)} measure={measure} onMeasureMode={startMeasure}>
+          <GameMap key={operation.map_id} mapDef={getMap(operation.map_id)} onReady={(m) => setMap(m)} measure={measure} onMeasureMode={startMeasure}>
             {placingBanner && <div className="banner">{placingBanner}</div>}
             {idleHint && <div className="banner">Nothing drawn yet — choose a shape in the panel (or right-click the map), then click points on the map</div>}
             {tool && (

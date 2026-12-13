@@ -10,7 +10,7 @@ export default defineConfig({
       "/tiles": {
         target: "https://atlas.plan-ops.fr",
         changeOrigin: true,
-        rewrite: (p) => p.replace(/^\/tiles/, "/data/1/maps/124"),
+        rewrite: (p) => p.replace(/^\/tiles/, "/data/1/maps"),
       },
     },
   },

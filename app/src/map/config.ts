@@ -1,17 +1,5 @@
-// Map definition for Virolahti - Valtatie 7 (worldName vt7), values taken from the Atlas page.
+// Map definitions, values taken from each map's Atlas page (atlas.plan-ops.fr/maps/arma3/<worldName>).
 // Coordinates everywhere in the app are Arma world meters: x = east, y = north.
-
-export const WORLD_SIZE = 18001.9;
-export const TILE_SIZE = 224;
-// Pixels per meter at zoom 0 (one tile covers the whole world).
-export const FACTOR = 0.012375;
-// World Y at the top edge of the tile grid. Tile (0,0) is the north-west corner.
-// Adjust if overlays look shifted north/south against known locations.
-export const WORLD_TOP = WORLD_SIZE;
-
-export const MIN_ZOOM = 0;
-export const MAX_NATIVE_ZOOM = 6;
-export const MAX_ZOOM = 9;
 
 export interface TileLayerDef {
   id: string;
@@ -19,12 +7,49 @@ export interface TileLayerDef {
   url: string;
 }
 
-// "/tiles" is proxied to Atlas by Vite; the layer id (124 topo, 297 aerial) is part of the path.
-export const TILE_LAYERS: TileLayerDef[] = [
-  { id: "topo", label: "Topographic", url: "/tiles/124/{z}/{x}/{y}.webp" },
-  { id: "aerial", label: "Aerial", url: "/tiles/297/{z}/{x}/{y}.webp" },
+export interface MapDef {
+  /** Arma worldName; stored as an operation's map_id. */
+  id: string;
+  name: string;
+  worldSize: number;
+  tileSize: number;
+  /** Pixels per meter at zoom 0 (one tile covers the whole world). */
+  factor: number;
+  maxNativeZoom: number;
+  layers: TileLayerDef[];
+}
+
+export const MIN_ZOOM = 0;
+/** Zoom levels past the deepest native tiles that Leaflet upscales into. */
+export const OVERZOOM = 3;
+
+// "/tiles" is proxied to Atlas (by Vite in dev, by the Worker when hosted): /tiles/<atlas map>/<layer>/{z}/{x}/{y}.webp.
+const atlasLayers = (atlasMap: number, topo: number, aerial: number): TileLayerDef[] => [
+  { id: "topo", label: "Topographic", url: `/tiles/${atlasMap}/${topo}/{z}/{x}/{y}.webp` },
+  { id: "aerial", label: "Aerial", url: `/tiles/${atlasMap}/${aerial}/{z}/{x}/{y}.webp` },
 ];
 
-/** Maps an operation can be played on. Only the one map is wired up so far (see the settings above). */
-export const MAPS = [{ id: "vt7", name: "Virolahti - Valtatie 7" }];
+/** Maps an operation can be played on. */
+export const MAPS: MapDef[] = [
+  {
+    id: "vt7",
+    name: "Virolahti - Valtatie 7",
+    worldSize: 18001.9,
+    tileSize: 224,
+    factor: 0.012375,
+    maxNativeZoom: 6,
+    layers: atlasLayers(124, 124, 297),
+  },
+  {
+    id: "enoch",
+    name: "Livonia",
+    worldSize: 12800,
+    tileSize: 317,
+    factor: 0.02475,
+    maxNativeZoom: 5,
+    layers: atlasLayers(37, 37, 293),
+  },
+];
+
+export const getMap = (id: string) => MAPS.find((m) => m.id === id) ?? MAPS[0];
 export const mapName = (id: string) => MAPS.find((m) => m.id === id)?.name ?? id;
