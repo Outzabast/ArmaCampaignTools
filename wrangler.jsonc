@@ -12,6 +12,7 @@
 	"preview_urls": false,
 	"routes": [{ "pattern": "arma.williamfowle.com", "custom_domain": true }],
 	"observability": { "enabled": true },
+	"version_metadata": { "binding": "CF_VERSION_METADATA" },
 	"vars": {
 		// Same Access team as dynasty.williamfowle.com.
 		"ACCESS_TEAM_DOMAIN": "sweet-darkness-3d5b.cloudflareaccess.com",
@@ -22,7 +23,8 @@
 		{
 			"class_name": "App",
 			"image": "./app/Dockerfile",
-			"max_instances": 1,
+			// Each deploy gets a fresh instance (see worker/index.ts); the previous one idles out within 15 minutes.
+			"max_instances": 2,
 			"instance_type": "lite"
 		}
 	],

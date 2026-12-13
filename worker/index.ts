@@ -12,6 +12,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 interface Env {
 	APP: DurableObjectNamespace<App>;
 	DATABASE_URL: string; // secret: hosted Postgres URL
+	CF_VERSION_METADATA: WorkerVersionMetadata;
 	ACCESS_TEAM_DOMAIN: string; // e.g. yourteam.cloudflareaccess.com
 	ACCESS_AUD: string; // the app's Access application AUD tag
 }
@@ -71,6 +72,8 @@ export default {
 		if (request.method === "GET" && url.pathname.startsWith("/tiles/")) {
 			return serveTile(request, url.pathname.slice("/tiles/".length), ctx);
 		}
-		return getContainer(env.APP).fetch(request);
+		// One container instance per Worker version: a running container keeps its image until it sleeps, and
+		// regular use would keep the old one awake forever. The previous version's instance idles out on its own.
+		return getContainer(env.APP, env.CF_VERSION_METADATA.id).fetch(request);
 	},
 } satisfies ExportedHandler<Env>;
