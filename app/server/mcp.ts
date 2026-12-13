@@ -9,6 +9,9 @@ import { z } from "zod";
 import * as d from "./db.ts";
 import { SIDE_DB, SIDE_IDS, SIDE_NAME, ZONE_NAME, azimuth, compass, describeSymbol, dist, grid, json, parsePoint, type SideId } from "./mcp-common.ts";
 import { registerZeusTools } from "./mcp-zeus.ts";
+import { contactLabel, imageResult, renderMap, resolveBox, viewArgs, type Marker } from "./map-view.ts";
+import { getTile } from "./tiles.ts";
+import { getMap } from "../src/map/config.ts";
 import { buildTree, descendantIds, personnelTotal, rolledVehicles, vehicleTotal, type Totals, type Tree } from "../src/orbat/rollup.ts";
 import type { Frontline, Pt, Shape, Sitrep, Unit, UnitVehicle, VehicleType } from "../src/types.ts";
 
@@ -482,6 +485,54 @@ function buildServer(): McpServer {
           .slice(0, limit ?? 5)
           .map((r) => ({ ...snapLabel(byId.get(r.frontline_id)!), author: r.author || undefined, updated_at: r.updated_at, text: r.body })),
       );
+    },
+  );
+
+  server.registerTool(
+    "view_map",
+    {
+      title: "View the map",
+      description:
+        "An image of part of the operation's map, north up, with the grid (labelled in 3-digit, 100 m grid numbers), " +
+        "the frontline zones (blue BLUFOR-held, red REDFOR-held, orange contested) and unit markers: your own and allied units " +
+        "labelled with their designation, other sides' contacts labelled with what their symbol shows. Use it to read terrain " +
+        "before planning: towns and their names, roads, rivers and bridges, woods, open ground and high ground (topo layer), " +
+        "or what the ground actually looks like (aerial layer). Give centre + size_m or two corners (from, to); with neither " +
+        "it shows the whole map. Defaults to the latest snapshot.",
+      inputSchema: { operation_id: opArg, side: sideArg, snapshot_id: snapArg, ...viewArgs },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ operation_id, side, snapshot_id, ...view }) => {
+      const o = await load(operation_id);
+      const v = perspective(o, side);
+      const map = getMap(o.op.map_id as string);
+      const box = resolveBox(map, view);
+      const f = o.frontlines.length ? pickSnapshot(o, snapshot_id) : undefined;
+      const markers: Marker[] = [];
+      if (f && view.show_units !== false && recorded(f)) {
+        for (const u of o.units) {
+          const p = at(f, u);
+          if (!p) continue;
+          const sym = describeSymbol(u.sidc);
+          const full = v.own(u) || v.allied(u);
+          markers.push({ at: p, side: u.side, hq: sym.marker === "Headquarters", label: full ? u.designation || u.name : contactLabel(sym) });
+        }
+      }
+      const shapes = f && view.show_zones !== false ? f.shapes : [];
+      const layer = view.layer ?? "topo";
+      const r = await renderMap({ map, box, layer, shapes, markers, getTile });
+      return imageResult(r.image, {
+        map: map.name,
+        snapshot: f ? snapLabel(f) : null,
+        layer,
+        south_west: grid(box.x0, box.y0),
+        north_east: grid(box.x1, box.y1),
+        image_px: [r.width, r.height],
+        meters_per_pixel: r.meters_per_pixel,
+        units_drawn: markers.filter((m) => m.at[0] >= box.x0 && m.at[0] <= box.x1 && m.at[1] >= box.y0 && m.at[1] <= box.y1).length,
+        unit_positions: f && !recorded(f) ? NOT_RECORDED : undefined,
+        missing_tiles: r.missing_tiles || undefined,
+      });
     },
   );
 

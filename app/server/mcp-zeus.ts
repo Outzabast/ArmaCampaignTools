@@ -10,6 +10,9 @@ import { MAPS } from "../src/map/config.ts";
 import { buildTree, descendantIds } from "../src/orbat/rollup.ts";
 import { VEHICLE_CATEGORIES, VEHICLE_STATUSES, type Frontline, type Pt, type Sitrep, type Unit, type UnitVehicle, type VehicleType } from "../src/types.ts";
 import { SIDE_NAME, describeSymbol, grid, json, parsePoint } from "./mcp-common.ts";
+import { imageResult, renderMap, resolveBox, viewArgs, type Marker } from "./map-view.ts";
+import { getTile } from "./tiles.ts";
+import { getMap } from "../src/map/config.ts";
 
 // ---- sides: Zeus can also place units on the "unknown" side ----
 
@@ -195,6 +198,46 @@ export function registerZeusTools(server: McpServer) {
         sitreps: s.sitreps
           .filter((r) => r.frontline_id === full.id)
           .map((r) => ({ side: FROM_DB[r.side], author: r.author || undefined, updated_at: r.updated_at, text: r.body })),
+      });
+    },
+  );
+
+  server.registerTool(
+    "zeus_view_map",
+    {
+      title: "Zeus: view the map",
+      description:
+        "An image of part of the operation's map, north up, with the grid (3-digit, 100 m grid numbers), the frontline zones and " +
+        "every side's units labelled with their designation or name (no fog of war). Topo layer for terrain (towns, roads, rivers, " +
+        "bridges, woods, contours), aerial for imagery. Give centre + size_m or two corners (from, to); with neither it shows the whole map. " +
+        "Defaults to the latest snapshot.",
+      inputSchema: { operation_id: opArg, snapshot_id: snapArg.optional(), ...viewArgs },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ operation_id, snapshot_id, ...view }) => {
+      const s = await opState(operation_id);
+      const map = getMap(s.op.map_id as string);
+      const box = resolveBox(map, view);
+      const f = snapshot_id === undefined ? s.frontlines.at(-1) : s.frontlines.find((x) => x.id === snapshot_id);
+      if (snapshot_id !== undefined && !f) throw new Error(`Snapshot ${snapshot_id} is not in operation ${operation_id}.`);
+      const markers: Marker[] = [];
+      if (view.show_units !== false) {
+        for (const u of s.units) {
+          const p: Pt | undefined = f ? f.positions[String(u.id)] : u.x != null && u.y != null ? [u.x, u.y] : undefined;
+          if (p) markers.push({ at: p, side: u.side, hq: describeSymbol(u.sidc).marker === "Headquarters", label: u.designation || u.name });
+        }
+      }
+      const layer = view.layer ?? "topo";
+      const r = await renderMap({ map, box, layer, shapes: f && view.show_zones !== false ? f.shapes : [], markers, getTile });
+      return imageResult(r.image, {
+        map: map.name,
+        snapshot: f ? { snapshot_id: f.id, label: f.label, taken_at: f.taken_at } : null,
+        layer,
+        south_west: grid(box.x0, box.y0),
+        north_east: grid(box.x1, box.y1),
+        image_px: [r.width, r.height],
+        meters_per_pixel: r.meters_per_pixel,
+        missing_tiles: r.missing_tiles || undefined,
       });
     },
   );
