@@ -16,7 +16,10 @@
 		// Same Access team as dynasty.williamfowle.com.
 		"ACCESS_TEAM_DOMAIN": "sweet-darkness-3d5b.cloudflareaccess.com",
 		// AUD tag of the Access app on arma.williamfowle.com. Until it is set the Worker answers 403 to everything.
-		"ACCESS_AUD": "cae9accd66a23aa2b7d66c2c9c2f278fe76c0677e50fa1b5deb9b403ab70b0ce"
+		"ACCESS_AUD": "cae9accd66a23aa2b7d66c2c9c2f278fe76c0677e50fa1b5deb9b403ab70b0ce",
+		// AUD of the Access app on arma.williamfowle.com/mcp that admits only the agents' service token.
+		// Until it is set, agents get 403 (people signed in to the site app can still reach /mcp).
+		"ACCESS_MCP_AUD": ""
 	},
 	"containers": [
 		{

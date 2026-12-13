@@ -13,6 +13,9 @@ ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY server ./server
+# The MCP endpoint reuses the client's symbol catalogue and ORBAT roll-up.
+COPY src/orbat ./src/orbat
+COPY src/types.ts ./src/types.ts
 COPY --from=build /app/dist ./dist
 USER node
 EXPOSE 8080

@@ -2,6 +2,7 @@
 //
 // - Every request must carry a valid Cloudflare Access JWT. Access sits at the
 //   edge already; this check stops anything that reaches the Worker another way.
+// - /mcp is the commander toolset for AI agents (app/server/mcp.ts); agents sign in with an Access service token.
 // - /tiles/* is proxied to the Atlas map tile server and cached at the edge
 //   (in dev, Vite does the same proxying).
 // - Everything else goes to the Node container (API + built client).
@@ -15,6 +16,7 @@ interface Env {
 	BUILD_ID: string; // git commit the Worker was deployed with (scripts/deploy.sh); the image carries the same id
 	ACCESS_TEAM_DOMAIN: string; // e.g. yourteam.cloudflareaccess.com
 	ACCESS_AUD: string; // the app's Access application AUD tag
+	ACCESS_MCP_AUD: string; // AUD of the /mcp-only Access app that agents' service token signs in to
 }
 
 // How often a running container's build is compared against the deployed one.
@@ -60,6 +62,7 @@ export class App extends Container<Env> {
 
 let jwks: ReturnType<typeof createRemoteJWKSet> | undefined;
 
+// A token for the site app opens every path; a token for the /mcp app (agents' service token) opens only /mcp.
 async function accessAllowed(request: Request, env: Env): Promise<boolean> {
 	const token = request.headers.get("cf-access-jwt-assertion");
 	if (!token || !env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) {
@@ -67,9 +70,11 @@ async function accessAllowed(request: Request, env: Env): Promise<boolean> {
 	}
 	const issuer = `https://${env.ACCESS_TEAM_DOMAIN}`;
 	jwks ??= createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`));
+	const audiences = [env.ACCESS_AUD, env.ACCESS_MCP_AUD].filter(Boolean);
 	try {
-		await jwtVerify(token, jwks, { issuer, audience: env.ACCESS_AUD });
-		return true;
+		const { payload } = await jwtVerify(token, jwks, { issuer, audience: audiences });
+		const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+		return aud.includes(env.ACCESS_AUD) || new URL(request.url).pathname === "/mcp";
 	} catch {
 		return false;
 	}

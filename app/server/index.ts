@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as d from "./db.ts";
+import { handleMcp } from "./mcp.ts";
 
 const PORT = Number(process.env.PORT ?? 3001);
 // Local dev binds to loopback; the container sets HOST=0.0.0.0.
@@ -99,6 +100,15 @@ await d.init();
 
 createServer(async (req, res) => {
   const path = (req.url ?? "").split("?")[0];
+  if (path === "/mcp") {
+    try {
+      return await handleMcp(req, res, req.method === "POST" ? await readJson(req) : undefined);
+    } catch (e) {
+      console.error("mcp", e);
+      if (!res.headersSent) return send(res, 400, { error: (e as Error).message });
+      return;
+    }
+  }
   if (!path.startsWith("/api/")) {
     if (req.method === "GET" || req.method === "HEAD") return serveStatic(res, path);
     return send(res, 404, { error: "not found" });
