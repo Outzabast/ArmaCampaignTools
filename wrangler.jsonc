@@ -1,5 +1,5 @@
 // Hosted app: a Worker in front of the Node container (app/Dockerfile).
-// Deployed by .github/workflows/deploy.yml (or `npx wrangler deploy`). Secrets (not in this file):
+// Deployed by .github/workflows/deploy.yml (or `npm run deploy`, i.e. scripts/deploy.sh). Secrets (not in this file):
 //   DATABASE_URL  hosted Postgres URL (tables in the "arma" schema)  ->  npx wrangler secret put DATABASE_URL
 {
 	"$schema": "./node_modules/wrangler/config-schema.json",
@@ -12,7 +12,6 @@
 	"preview_urls": false,
 	"routes": [{ "pattern": "arma.williamfowle.com", "custom_domain": true }],
 	"observability": { "enabled": true },
-	"version_metadata": { "binding": "CF_VERSION_METADATA" },
 	"vars": {
 		// Same Access team as dynasty.williamfowle.com.
 		"ACCESS_TEAM_DOMAIN": "sweet-darkness-3d5b.cloudflareaccess.com",
@@ -23,8 +22,9 @@
 		{
 			"class_name": "App",
 			"image": "./app/Dockerfile",
-			// Each deploy gets a fresh instance (see worker/index.ts); the previous one idles out within 15 minutes.
+			// One instance serves the app; the second is room for a rollout to start the new image.
 			"max_instances": 2,
+			"rollout_step_percentage": 100,
 			"instance_type": "lite"
 		}
 	],

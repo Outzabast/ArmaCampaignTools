@@ -12,18 +12,49 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 interface Env {
 	APP: DurableObjectNamespace<App>;
 	DATABASE_URL: string; // secret: hosted Postgres URL
-	CF_VERSION_METADATA: WorkerVersionMetadata;
+	BUILD_ID: string; // git commit the Worker was deployed with (scripts/deploy.sh); the image carries the same id
 	ACCESS_TEAM_DOMAIN: string; // e.g. yourteam.cloudflareaccess.com
 	ACCESS_AUD: string; // the app's Access application AUD tag
 }
 
+// How often a running container's build is compared against the deployed one.
+const BUILD_CHECK_MS = 30_000;
+
 export class App extends Container<Env> {
 	defaultPort = 8080;
 	sleepAfter = "15m";
+	private buildCheckedAt = 0;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		this.envVars = { DATABASE_URL: env.DATABASE_URL };
+	}
+
+	override async fetch(request: Request): Promise<Response> {
+		await this.replaceIfStale();
+		return super.fetch(request);
+	}
+
+	// A running container keeps its image until it stops, and regular use keeps it from idling out, so a new deploy
+	// would never go live. When the running build differs from the deployed one, stop it; the next start uses the
+	// current image. Until Cloudflare finishes rolling the image out a restart can still come up on the old build,
+	// so this keeps checking (at most every BUILD_CHECK_MS) until they match.
+	private async replaceIfStale(): Promise<void> {
+		const want = this.env.BUILD_ID;
+		if (!want || Date.now() - this.buildCheckedAt < BUILD_CHECK_MS) return;
+		this.buildCheckedAt = Date.now();
+		try {
+			const { status } = await this.getState();
+			if (status !== "running" && status !== "healthy") return; // not running: it will start on the current image
+			const res = await this.containerFetch("http://container/api/health");
+			const { build } = (await res.json()) as { build?: string };
+			if (build !== want) {
+				console.log(`container build ${build ?? "unknown"} != deployed ${want}: restarting`);
+				await this.destroy();
+			}
+		} catch (err) {
+			console.error("build check failed", err);
+		}
 	}
 }
 
@@ -72,8 +103,6 @@ export default {
 		if (request.method === "GET" && url.pathname.startsWith("/tiles/")) {
 			return serveTile(request, url.pathname.slice("/tiles/".length), ctx);
 		}
-		// One container instance per Worker version: a running container keeps its image until it sleeps, and
-		// regular use would keep the old one awake forever. The previous version's instance idles out on its own.
-		return getContainer(env.APP, env.CF_VERSION_METADATA.id).fetch(request);
+		return getContainer(env.APP).fetch(request);
 	},
 } satisfies ExportedHandler<Env>;

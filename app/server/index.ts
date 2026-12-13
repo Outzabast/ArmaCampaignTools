@@ -70,7 +70,9 @@ route("PUT", "/api/frontlines/:id/sitreps/:side", (m, b) => {
 });
 route("DELETE", "/api/frontlines/:id/sitreps/:side", (m) => d.deleteSitrep(Number(m.groups!.id), m.groups!.side));
 
-route("GET", "/api/health", () => ({ ok: true }));
+// The git commit this image was built from (written by scripts/deploy.sh); the Worker compares it to the deployed one.
+const BUILD = await readFile(new URL("./BUILD_ID", import.meta.url), "utf8").then((b) => b.trim(), () => "dev");
+route("GET", "/api/health", () => ({ ok: true, build: BUILD }));
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",

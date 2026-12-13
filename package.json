@@ -3,7 +3,7 @@
 	"private": true,
 	"description": "Cloudflare Worker + container config for the hosted app (see wrangler.jsonc). The app itself is in app/.",
 	"scripts": {
-		"deploy": "wrangler deploy",
+		"deploy": "sh scripts/deploy.sh",
 		"types": "wrangler types"
 	},
 	"dependencies": {
