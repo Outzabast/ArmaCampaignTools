@@ -1,9 +1,9 @@
 export type Side = "friend" | "hostile" | "neutral" | "unknown";
 export const SIDES: Side[] = ["friend", "hostile", "neutral", "unknown"];
 export const SIDE_LABEL: Record<Side, string> = {
-  friend: "Friendly",
-  hostile: "Hostile",
-  neutral: "Neutral / Civilian",
+  friend: "BLUFOR",
+  hostile: "REDFOR",
+  neutral: "GREENFOR",
   unknown: "Unknown",
 };
 

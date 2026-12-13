@@ -5,13 +5,13 @@ import { ReportCard } from "./report";
 const TEMPLATE = `## Background
 - 
 
-## Friendly forces
+## BLUFOR
 - 
 
-## Enemy forces
+## REDFOR
 - 
 
-## Civilians / neutrals
+## GREENFOR / civilians
 - 
 
 ## Objectives

@@ -20,6 +20,8 @@ import { OperationView } from "./ui/OperationView";
 import { DRAW_TOOLS, DrawModeSwitch, FrontlinePanel, KIND_LABEL, type FrontState, type FrontView } from "./ui/FrontlinePanel";
 
 const MIN_POINTS = { zone: 3, line: 2 } as const;
+/** Lower-cases a label for use mid-sentence, leaving acronyms like BLUFOR alone. */
+const midSentence = (label: string) => label.replace(/^[A-Z][a-z]/, (m) => m.toLowerCase());
 
 /** Small localStorage-backed preference; falls back silently when storage is unavailable. */
 function usePref<T extends string | number>(key: string, initial: T) {
@@ -199,7 +201,7 @@ export function App() {
       items.push({ label: "Select and reshape", onClick: () => { setTab("frontline"); setFrontView("draw"); setShapeId(shape.id); } });
       if (shape.type === "zone") {
         for (const k of ["friend", "hostile", "contested"] as ShapeKind[]) {
-          if (k !== shape.kind) items.push({ label: `Change to ${KIND_LABEL[k].toLowerCase()}`, onClick: () => patch({ kind: k }) });
+          if (k !== shape.kind) items.push({ label: `Change to ${midSentence(KIND_LABEL[k])}`, onClick: () => patch({ kind: k }) });
         }
       }
       items.push({ label: "Rename…", onClick: () => { const v = prompt("Label for this shape", shape.label); if (v !== null) patch({ label: v.trim() }); } });
@@ -241,7 +243,7 @@ export function App() {
 
     items.push({ separator: true }, { header: "Frontline" });
     if (front) {
-      for (const d of DRAW_TOOLS) items.push({ label: `Draw ${d.label.toLowerCase()}`, onClick: () => startDraw(d.tool) });
+      for (const d of DRAW_TOOLS) items.push({ label: `Draw ${midSentence(d.label)}`, onClick: () => startDraw(d.tool) });
     } else {
       items.push({ label: "Create a frontline snapshot first…", onClick: () => setTab("frontline") });
     }
@@ -309,7 +311,7 @@ export function App() {
               <div className="hud">
                 <div className="hud-row">
                   <span className="swatch" style={{ background: SHAPE_COLOR[tool.kind] }} />
-                  <b>Drawing {DRAW_TOOLS.find((d) => d.tool.kind === tool.kind)?.label.toLowerCase()}</b>
+                  <b>Drawing {midSentence(DRAW_TOOLS.find((d) => d.tool.kind === tool.kind)?.label ?? "")}</b>
                   <span>· {drawCount} point{drawCount === 1 ? "" : "s"}</span>
                   <DrawModeSwitch fs={fs} />
                 </div>

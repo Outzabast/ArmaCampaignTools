@@ -54,15 +54,15 @@ export function DrawModeSwitch({ fs }: { fs: FrontState }) {
 }
 
 export const KIND_LABEL: Record<ShapeKind, string> = {
-  friend: "Friendly area",
-  hostile: "Hostile area",
+  friend: "BLUFOR area",
+  hostile: "REDFOR area",
   contested: "Contested area",
   front: "Front line",
 };
 
 export const DRAW_TOOLS: { icon: string; label: string; desc: string; tool: DrawTool }[] = [
-  { icon: "■", label: "Friendly area", desc: "Territory your side holds", tool: { type: "zone", kind: "friend" } },
-  { icon: "■", label: "Hostile area", desc: "Territory the enemy holds", tool: { type: "zone", kind: "hostile" } },
+  { icon: "■", label: "BLUFOR area", desc: "Territory BLUFOR holds", tool: { type: "zone", kind: "friend" } },
+  { icon: "■", label: "REDFOR area", desc: "Territory REDFOR holds", tool: { type: "zone", kind: "hostile" } },
   { icon: "▨", label: "Contested area", desc: "Fighting or unclear control", tool: { type: "zone", kind: "contested" } },
   { icon: "━", label: "Front line", desc: "The line of contact (a line, not an area)", tool: { type: "line", kind: "front" } },
 ];
@@ -233,8 +233,8 @@ export function FrontlinePanel({ fs }: { fs: FrontState }) {
                 <label>
                   Type
                   <select value={selected.kind} onChange={(e) => patchShape(selected.id, { kind: e.target.value as ShapeKind })}>
-                    <option value="friend">Friendly area</option>
-                    <option value="hostile">Hostile area</option>
+                    <option value="friend">BLUFOR area</option>
+                    <option value="hostile">REDFOR area</option>
                     <option value="contested">Contested area</option>
                   </select>
                 </label>
