@@ -35,6 +35,7 @@ The data itself is shared, so this is a convention the tools keep, not a securit
 | `get_unit` | One own unit: chain of command, vehicles, notes, position in every snapshot |
 | `get_sitreps` | Own SITREP history |
 | `measure` | Distance and bearing (deg / mils) between grid references or meter coordinates |
+| `view_map` | Image of part of the map (topo or aerial), north up, with the grid, zones, own / allied units and contacts (fog of war applies) |
 | `file_sitrep` | Writes the side's SITREP for a snapshot (refuses to overwrite unless asked) |
 
 Strength and losses are current totals; the app does not keep them per snapshot.
@@ -52,6 +53,7 @@ No `side` argument and no fog of war. They call the same `app/server/db.ts` func
 | `zeus_get_operation` | Whole operation: background, alliances, every side's ORBAT tree with ids, symbols, own personnel and vehicles, positions; snapshot list |
 | `zeus_get_snapshot` | One snapshot: zones and lines (points in meters), every unit's position, every side's SITREP |
 | `zeus_get_library` | Vehicle type library, templates, maps, vehicle categories, symbol codes |
+| `zeus_view_map` | Image of part of the map with every side's units labelled (no fog of war) |
 | `zeus_create_operation` / `zeus_update_operation` | New operation; rename, background, alliances |
 | `zeus_create_unit` | New unit (catalog symbol fields or raw SIDC), or a whole subtree from a template; optionally on the map |
 | `zeus_update_unit` | Name, designation, symbol, personnel, notes, order, parent; side (top-level units, cascades) |
@@ -71,6 +73,31 @@ Each one is permanent. Its title says DELETE ... (permanent), and its descriptio
 can be undone or restored and that the AI should only delete when the user asked for that deletion. It's marked
 `destructiveHint` and needs `confirm_permanent_delete: true`, or the call is refused. The result lists what went,
 including cascades: a unit takes all its subordinates, and a vehicle type is removed from every unit in every operation.
+
+## Map images
+
+`view_map` and `zeus_view_map` let an agent read terrain: town names, roads, rivers and bridges, woods and contours on
+the topo layer, or imagery on the aerial layer. The view is `centre` + `size_m`, two corners (`from`, `to`), or the
+whole map. The server (`app/server/map-view.ts`) stitches the Atlas tiles the app's map uses, crops them to the box,
+draws the 100 m grid numbers, zones and unit markers with `sharp`, and returns a JPEG of at most 1600 px plus a short
+JSON summary (corner grids, meters per pixel, snapshot).
+
+### Tile cache (R2)
+
+Tiles are kept in the R2 bucket `arma-tiles` so neither the app nor the MCP tools depend on Atlas once a tile has been
+used:
+
+- The Worker's `/tiles` route (`worker/index.ts`) reads the edge cache, then the `TILES` R2 binding, then Atlas, and
+  saves anything it fetched from Atlas to R2.
+- The container's renderer (`app/server/tiles.ts`) keeps a small in-memory cache, then reads R2 through its S3 API,
+  then Atlas, and also saves what it fetched to R2.
+
+Both use the key `atlas/<atlas map>/<layer>/<z>/<x>/<y>.webp`, so the bucket fills as the maps get used.
+
+The container needs an R2 API token (Object Read & Write on the bucket), set as Worker secrets `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` (dashboard: Workers & Pages → arma-campaign-tools → Settings → Variables and Secrets, type
+Secret). The endpoint and bucket name are plain vars in `wrangler.jsonc`. Without the secrets the renderer skips R2
+and fetches from Atlas.
 
 ## Access
 

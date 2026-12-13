@@ -17,6 +17,11 @@ interface Env {
 	ACCESS_TEAM_DOMAIN: string; // e.g. yourteam.cloudflareaccess.com
 	ACCESS_AUD: string; // the app's Access application AUD tag
 	ACCESS_MCP_AUD: string; // AUD of the /mcp-only Access app that agents' service token signs in to
+	TILES: R2Bucket; // map tile cache, keys "atlas/<atlas map>/<layer>/<z>/<x>/<y>.webp"
+	R2_ENDPOINT: string; // the same bucket through the S3 API, for the container (app/server/tiles.ts)
+	R2_BUCKET: string;
+	R2_ACCESS_KEY_ID?: string; // secrets: R2 API token with Object Read & Write on the bucket
+	R2_SECRET_ACCESS_KEY?: string;
 }
 
 // How often a running container's build is compared against the deployed one.
@@ -31,7 +36,13 @@ export class App extends Container<Env> {
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
-		this.envVars = { DATABASE_URL: env.DATABASE_URL };
+		this.envVars = {
+			DATABASE_URL: env.DATABASE_URL,
+			R2_ENDPOINT: env.R2_ENDPOINT ?? "",
+			R2_BUCKET: env.R2_BUCKET ?? "",
+			R2_ACCESS_KEY_ID: env.R2_ACCESS_KEY_ID ?? "",
+			R2_SECRET_ACCESS_KEY: env.R2_SECRET_ACCESS_KEY ?? "",
+		};
 	}
 
 	override async fetch(request: Request): Promise<Response> {
@@ -91,9 +102,12 @@ async function accessAllowed(request: Request, env: Env): Promise<boolean> {
 }
 
 // The client requests /tiles/<atlas map>/<layer>/{z}/{x}/{y}.webp (see app/src/map/config.ts).
+// Lookup order: edge cache, the TILES bucket, then Atlas. A tile from Atlas is saved to the bucket, so Atlas is asked
+// once per tile; the container's map renderer (app/server/tiles.ts) reads and fills the same bucket.
 const TILE_ORIGIN = "https://atlas.plan-ops.fr/data/1/maps";
+const TILE_HEADERS = { "content-type": "image/webp", "cache-control": "public, max-age=604800" };
 
-async function serveTile(request: Request, path: string, ctx: ExecutionContext): Promise<Response> {
+async function serveTile(path: string, env: Env, ctx: ExecutionContext): Promise<Response> {
 	if (!/^[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+\.webp$/.test(path)) {
 		return new Response("not found", { status: 404 });
 	}
@@ -101,10 +115,21 @@ async function serveTile(request: Request, path: string, ctx: ExecutionContext):
 	const key = new Request(`${TILE_ORIGIN}/${path}`);
 	const hit = await cache.match(key);
 	if (hit) return hit;
+
+	const stored = env.TILES ? await env.TILES.get(`atlas/${path}`).catch(() => null) : null;
+	if (stored) {
+		const res = new Response(stored.body, { headers: TILE_HEADERS });
+		ctx.waitUntil(cache.put(key, res.clone()));
+		return res;
+	}
+
 	const upstream = await fetch(key);
 	if (!upstream.ok) return new Response(upstream.body, { status: upstream.status });
-	const res = new Response(upstream.body, upstream);
-	res.headers.set("cache-control", "public, max-age=604800");
+	const bytes = await upstream.arrayBuffer();
+	if (env.TILES) {
+		ctx.waitUntil(env.TILES.put(`atlas/${path}`, bytes, { httpMetadata: { contentType: "image/webp" } }).catch((e) => console.error("R2 put", path, e)));
+	}
+	const res = new Response(bytes, { headers: TILE_HEADERS });
 	ctx.waitUntil(cache.put(key, res.clone()));
 	return res;
 }
@@ -116,7 +141,7 @@ export default {
 		}
 		const url = new URL(request.url);
 		if (request.method === "GET" && url.pathname.startsWith("/tiles/")) {
-			return serveTile(request, url.pathname.slice("/tiles/".length), ctx);
+			return serveTile(url.pathname.slice("/tiles/".length), env, ctx);
 		}
 		return getContainer(env.APP).fetch(request);
 	},
