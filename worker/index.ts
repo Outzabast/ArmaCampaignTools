@@ -46,8 +46,8 @@ export class App extends Container<Env> {
 		if (!want || Date.now() - this.buildCheckedAt < BUILD_CHECK_MS) return;
 		this.buildCheckedAt = Date.now();
 		try {
-			const { status } = await this.getState();
-			if (status !== "running" && status !== "healthy") return; // not running: it will start on the current image
+			// Ask the container itself: after a Worker update the library's own state can say "stopped" while the old
+			// container is still serving. If it isn't running, this starts it, which is fine: we then check what came up.
 			const res = await this.containerFetch("http://container/api/health");
 			const { build } = (await res.json()) as { build?: string };
 			if (build !== want) {
