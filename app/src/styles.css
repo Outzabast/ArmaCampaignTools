@@ -101,6 +101,10 @@ h4 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .counter input { text-align: center; padding: 4px 0 !important; margin: 0 !important; min-width: 0; }
 .counter.ok span { color: var(--ok); } .counter.warn span { color: var(--warn); } .counter.bad span { color: var(--bad); }
 .vehicle { background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; padding: 8px; margin-bottom: 8px; }
+/* A unit's vehicles: one scrollable list grouped by class, in a fixed order. */
+.vehicle-list { max-height: 55vh; overflow-y: auto; margin-bottom: 8px; padding-right: 4px; }
+.vehicle-group { position: sticky; top: 0; z-index: 1; background: var(--bg); color: var(--dim); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 4px 0; }
+.vehicle-group small { font-weight: 400; }
 .vehicle-name { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .vehicle-name .x { margin-left: auto; }
 .add-vehicle { display: flex; flex-direction: column; gap: 6px; background: var(--bg2); padding: 8px; border-radius: 4px; }
@@ -145,6 +149,8 @@ h4 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .snap { background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; padding: 8px; margin: 8px 0; }
 .snap-title { font-weight: 700; margin-bottom: 6px; }
 .snap-title small { font-weight: 400; color: var(--dim); margin-left: 6px; }
+/* Date/time fields get the full panel width so the whole timestamp (date, time and picker icon) is visible. */
+.panel input[type="datetime-local"] { min-width: 15em; }
 .draw-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
 .draw-tools button { border-width: 2px !important; }
 .draw-tools button.active { background: var(--accent); }
