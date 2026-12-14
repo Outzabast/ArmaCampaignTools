@@ -73,6 +73,15 @@ const nowLocal = () => {
   return d.toISOString().slice(0, 16);
 };
 
+/** One minute after a snapshot's time ("YYYY-MM-DDTHH:mm"), rolling into the next day after 23:59. */
+export function minuteAfter(takenAt: string): string {
+  const m = takenAt.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (!m) return nowLocal();
+  // Treated as UTC only to do the arithmetic, so daylight-saving changes can't skip or repeat a minute.
+  const t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) + 60_000;
+  return new Date(t).toISOString().slice(0, 16);
+}
+
 const fmt = (iso: string) => {
   const d = new Date(iso);
   return isNaN(d.getTime()) ? iso : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -112,6 +121,12 @@ export function FrontlinePanel({ fs }: { fs: FrontState }) {
   const idx = front ? list.findIndex((f) => f.id === front.id) : -1;
   const [adding, setAdding] = useState(false);
   const [newDate, setNewDate] = useState(nowLocal());
+  // A new snapshot follows the latest one in the timeline by a minute (now, if there are none yet).
+  // (The list comes ordered by time, so the last snapshot is the latest.)
+  const nextDate = () => {
+    const latest = list[list.length - 1];
+    return latest ? minuteAfter(latest.taken_at) : nowLocal();
+  };
   const [newLabel, setNewLabel] = useState("");
 
   // Switching snapshot must not leave a half-drawn tool or a selection from the other snapshot.
@@ -159,10 +174,8 @@ export function FrontlinePanel({ fs }: { fs: FrontState }) {
       {front ? (
         <div className="snap">
           <div className="snap-title">{front.label || "Untitled snapshot"} <small>{fmt(front.taken_at)}</small></div>
-          <div className="row2">
-            <label>Date / time <DateField value={front.taken_at} onCommit={(taken_at) => s.updateFrontlineMeta(front.id, { taken_at })} /></label>
-            <label>Label <TextField value={front.label} placeholder="e.g. Day 3 dawn" onCommit={(label) => s.updateFrontlineMeta(front.id, { label })} /></label>
-          </div>
+          <label>Date / time <DateField value={front.taken_at} onCommit={(taken_at) => s.updateFrontlineMeta(front.id, { taken_at })} /></label>
+          <label>Label <TextField value={front.label} placeholder="e.g. Day 3 dawn" onCommit={(label) => s.updateFrontlineMeta(front.id, { label })} /></label>
           {idx > 0 && (
             <label className="check">
               <input type="checkbox" checked={fs.showPrevious} onChange={(e) => fs.setShowPrevious(e.target.checked)} /> Show previous snapshot (dashed)
@@ -175,10 +188,8 @@ export function FrontlinePanel({ fs }: { fs: FrontState }) {
 
       {adding ? (
         <div className="add-vehicle">
-          <div className="row2">
-            <label>Date / time <input type="datetime-local" value={newDate} onChange={(e) => setNewDate(e.target.value)} /></label>
-            <label>Label <input value={newLabel} placeholder="optional" onChange={(e) => setNewLabel(e.target.value)} /></label>
-          </div>
+          <label>Date / time <input type="datetime-local" value={newDate} onChange={(e) => setNewDate(e.target.value)} /></label>
+          <label>Label <input value={newLabel} placeholder="optional" onChange={(e) => setNewLabel(e.target.value)} /></label>
           {front && <small className="hint">Starts as a copy of the snapshot shown above, unit positions included.</small>}
           <div className="btnrow">
             <button className="primary" disabled={!newDate} onClick={create}>Create snapshot</button>
@@ -187,7 +198,7 @@ export function FrontlinePanel({ fs }: { fs: FrontState }) {
         </div>
       ) : (
         <div className="btnrow">
-          <button className={front ? "" : "primary"} onClick={() => { setNewDate(nowLocal()); setAdding(true); }}>＋ New snapshot{front ? " (copy of this one)" : ""}</button>
+          <button className={front ? "" : "primary"} onClick={() => { setNewDate(nextDate()); setAdding(true); }}>＋ New snapshot{front ? " (copy of this one)" : ""}</button>
           {front && <button onClick={() => confirm(`Delete snapshot "${front.label || fmt(front.taken_at)}"?`) && s.deleteFrontline(front.id)}>Delete</button>}
         </div>
       )}

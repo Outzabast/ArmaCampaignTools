@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useStore } from "../store";
-import { SIDES, SIDE_LABEL, type Side, type Unit, type VehicleStatus, type VehicleType } from "../types";
+import { SIDES, SIDE_LABEL, VEHICLE_CATEGORIES, type Side, type Unit, type VehicleStatus, type VehicleType } from "../types";
 import { defaultSidc, withSide } from "../orbat/sidc";
 import { canReparent, descendantIds, personnelTotal, vehicleTotal, type Totals, type Tree } from "../orbat/rollup";
 import { Counter, SymbolImg, TextField, useUi } from "./common";
@@ -83,10 +83,18 @@ export function UnitEditor({ unit }: { unit: Unit }) {
 
   const rolled = s.tree.rolled.get(unit.id)!;
   const kids = s.tree.children.get(unit.id) ?? [];
+  // Grouped by class in a fixed order, then by name, so the list never moves while counts are edited
+  // (the server can return a unit's vehicles in any order, and an edited row tends to come back last).
   const myVehicles = s.unitVehicles
     .filter((v) => v.unit_id === unit.id)
     .map((v) => ({ v, type: s.vehicleTypes.find((t) => t.id === v.vehicle_type_id)! }))
-    .filter((r) => r.type);
+    .filter((r) => r.type)
+    .sort(
+      (a, b) =>
+        VEHICLE_CATEGORIES.indexOf(a.type.category) - VEHICLE_CATEGORIES.indexOf(b.type.category) ||
+        a.type.name.localeCompare(b.type.name) ||
+        a.type.id - b.type.id,
+    );
 
   const ancestors: Unit[] = [];
   for (let p = unit.parent_id; p !== null; ) {
@@ -187,19 +195,30 @@ export function UnitEditor({ unit }: { unit: Unit }) {
       </div>
 
       <h4>Vehicles <small>{kids.length > 0 && <>(subtree: {rolled.vOp}/{vehicleTotal(rolled)} operational)</>}</small></h4>
-      {myVehicles.map(({ v, type }) => (
-        <div className="vehicle" key={type.id}>
-          <div className="vehicle-name">
-            <b>{type.name}</b> <span className={`cat cat-${type.category}`}>{type.category}</span>
-            <button className="x" title="Remove from unit" onClick={() => s.removeUnitVehicle(unit.id, type.id)}>✕</button>
-          </div>
-          <div className="counters three">
-            {VEHICLE_COUNTERS.map((c) => (
-              <Counter key={c.status} label={c.label} tone={c.tone} value={v[c.status]} onChange={(n) => s.setUnitVehicle(unit.id, type.id, { ...v, [c.status]: n })} />
-            ))}
-          </div>
+      {myVehicles.length > 0 && (
+        <div className="vehicle-list">
+          {myVehicles.map(({ v, type }, i) => (
+            <div key={type.id}>
+              {(i === 0 || myVehicles[i - 1].type.category !== type.category) && (
+                <div className="vehicle-group">
+                  {type.category} <small>({myVehicles.filter((r) => r.type.category === type.category).length})</small>
+                </div>
+              )}
+              <div className="vehicle">
+                <div className="vehicle-name">
+                  <b>{type.name}</b>
+                  <button className="x" title="Remove from unit" onClick={() => s.removeUnitVehicle(unit.id, type.id)}>✕</button>
+                </div>
+                <div className="counters three">
+                  {VEHICLE_COUNTERS.map((c) => (
+                    <Counter key={c.status} label={c.label} tone={c.tone} value={v[c.status]} onChange={(n) => s.setUnitVehicle(unit.id, type.id, { ...v, [c.status]: n })} />
+                  ))}
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
-      ))}
+      )}
       {addingVehicle ? <AddVehicle unit={unit} onDone={() => setAddingVehicle(false)} /> : <button onClick={() => setAddingVehicle(true)}>＋ Add vehicle</button>}
 
       <h4>Subordinates ({kids.length})</h4>

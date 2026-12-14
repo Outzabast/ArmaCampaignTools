@@ -190,7 +190,7 @@ export async function snapshot(operationId: number) {
   const [units, vehicleTypes, unitVehicles, frontlines, sitreps, templates] = await Promise.all([
     all("SELECT * FROM units WHERE operation_id = ? ORDER BY sort, id", [operationId]),
     all(`SELECT * FROM vehicle_types ORDER BY category COLLATE "C", name COLLATE "C"`),
-    all("SELECT uv.* FROM unit_vehicles uv JOIN units u ON u.id = uv.unit_id WHERE u.operation_id = ?", [operationId]),
+    all("SELECT uv.* FROM unit_vehicles uv JOIN units u ON u.id = uv.unit_id WHERE u.operation_id = ? ORDER BY uv.unit_id, uv.vehicle_type_id", [operationId]),
     all(`SELECT * FROM frontlines WHERE operation_id = ? ORDER BY taken_at COLLATE "C", id`, [operationId]),
     all("SELECT s.* FROM sitreps s JOIN frontlines f ON f.id = s.frontline_id WHERE f.operation_id = ?", [operationId]),
     listTemplates(),
@@ -300,7 +300,7 @@ export async function createTemplate(unitId: number, b: Row) {
   if (!root) throw new Error("unknown unit");
   const capture = async (u: Row): Promise<TemplateNode> => {
     const [vehicles, kids] = await Promise.all([
-      all("SELECT * FROM unit_vehicles WHERE unit_id = ?", [u.id]),
+      all("SELECT * FROM unit_vehicles WHERE unit_id = ? ORDER BY vehicle_type_id", [u.id]),
       all("SELECT * FROM units WHERE parent_id = ? ORDER BY sort, id", [u.id]),
     ]);
     return {
