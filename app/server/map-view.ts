@@ -155,17 +155,19 @@ async function render({ map, box, layer, shapes, markers, getTile }: RenderInput
 
   const mosaicW = (tx1 - tx0 + 1) * T;
   const mosaicH = (ty1 - ty0 + 1) * T;
-  const mosaic = await sharp({ create: { width: mosaicW, height: mosaicH, channels: 3, background: "#d9d9d9" } })
+  // Read back the layout sharp reports: composite() outputs RGBA even onto an RGB canvas, and reading those pixels
+  // as RGB garbles the image (grey, with dotted lines).
+  const { data: mosaic, info } = await sharp({ create: { width: mosaicW, height: mosaicH, channels: 3, background: "#d9d9d9" } })
     .composite(tiles)
     .raw()
-    .toBuffer();
+    .toBuffer({ resolveWithObject: true });
   tiles.length = 0; // let the decoded tiles go before the next step
 
   const outW = spanX >= spanY ? outLongest : Math.round((outLongest * spanX) / spanY);
   const outH = spanY >= spanX ? outLongest : Math.round((outLongest * spanY) / spanX);
   const svg = overlay(box, outW, outH, shapes, markers);
   // sharp applies extract, then resize, then composite, so crop, scale and overlay happen in one pass.
-  const image = await sharp(mosaic, { raw: { width: mosaicW, height: mosaicH, channels: 3 } })
+  const image = await sharp(mosaic, { raw: { width: info.width, height: info.height, channels: info.channels } })
     .extract({ left: Math.round(left - tx0 * T), top: Math.round(top - ty0 * T), width: Math.max(1, Math.round(right - left)), height: Math.max(1, Math.round(bottom - top)) })
     .resize(outW, outH, { fit: "fill" })
     .composite([{ input: Buffer.from(svg), left: 0, top: 0 }])
