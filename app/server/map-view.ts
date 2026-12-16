@@ -7,6 +7,28 @@ import type { MapDef } from "../src/map/config.ts";
 import type { Pt, Shape } from "../src/types.ts";
 import { grid, parsePoint } from "./mcp-common.ts";
 
+// The container has 256 MiB and a fraction of one CPU. libvips (under sharp) by default keeps a cache of recent
+// operations (~100 MB) and runs a thread per host CPU, each with its own buffers; together they got the container
+// OOM-killed on the first whole-map render. Keep it to one thread and no cache.
+sharp.cache(false);
+sharp.concurrency(1);
+
+/** One render at a time: parallel view_map calls would otherwise multiply the peak memory. */
+let renderQueue: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(fn: () => Promise<T>): Promise<T> {
+  const run = renderQueue.then(fn, fn);
+  renderQueue = run.catch(() => undefined);
+  return run;
+}
+
+/** Runs `fn` over `items` with at most `limit` in flight. */
+async function eachLimited<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await fn(items[next++]);
+  }));
+}
+
 export const viewArgs = {
   centre: z.string().optional().describe('Centre of the view: grid reference ("052 096", "0520 0960") or "x, y" meters. Use with size_m.'),
   size_m: z.number().min(200).max(20000).optional().describe("Width and height of the view in meters (default 3000). Use with centre."),
@@ -83,7 +105,11 @@ export interface RenderInput {
   getTile: (path: string) => Promise<Buffer | null>;
 }
 
-export async function renderMap({ map, box, layer, shapes, markers, getTile }: RenderInput) {
+export function renderMap(input: RenderInput) {
+  return oneAtATime(() => render(input));
+}
+
+async function render({ map, box, layer, shapes, markers, getTile }: RenderInput) {
   const spanX = box.x1 - box.x0;
   const spanY = box.y1 - box.y0;
   const longest = Math.max(spanX, spanY);
@@ -106,45 +132,45 @@ export async function renderMap({ map, box, layer, shapes, markers, getTile }: R
   const ty1 = Math.min(tilesAcross - 1, Math.floor((bottom - 1e-6) / T));
 
   const prefix = tilePrefix(map, layer);
-  const jobs: Promise<sharp.OverlayOptions | null>[] = [];
+  const coords: [number, number][] = [];
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) coords.push([tx, ty]);
+  // Decoded tiles stay raw RGB (no PNG round trips) and only a few are fetched and decoded at once.
+  const raw = { width: T, height: T, channels: 3 as const };
+  const tiles: sharp.OverlayOptions[] = [];
   let missing = 0;
   let firstError: string | undefined;
-  for (let ty = ty0; ty <= ty1; ty++) {
-    for (let tx = tx0; tx <= tx1; tx++) {
-      jobs.push(
-        getTile(`${prefix}/${zoom}/${tx}/${ty}.webp`)
-          .then(async (buf) => {
-            if (!buf) return null;
-            const input = await sharp(buf).resize(T, T, { fit: "fill" }).png().toBuffer();
-            return { input, left: (tx - tx0) * T, top: (ty - ty0) * T };
-          })
-          .catch((e) => {
-            console.error("tile", e);
-            firstError ??= e instanceof Error ? e.message : String(e);
-            missing++;
-            return null;
-          }),
-      );
+  await eachLimited(coords, 4, async ([tx, ty]) => {
+    try {
+      const buf = await getTile(`${prefix}/${zoom}/${tx}/${ty}.webp`);
+      if (!buf) return;
+      const input = await sharp(buf).resize(T, T, { fit: "fill" }).removeAlpha().raw().toBuffer();
+      tiles.push({ input, raw, left: (tx - tx0) * T, top: (ty - ty0) * T });
+    } catch (e) {
+      console.error("tile", e);
+      firstError ??= e instanceof Error ? e.message : String(e);
+      missing++;
     }
-  }
-  const tiles = (await Promise.all(jobs)).filter((t): t is sharp.OverlayOptions => t !== null);
+  });
   if (!tiles.length) throw new Error(`Could not load any map tiles for this view. First error: ${firstError ?? "none (every tile was empty)"}`);
 
-  const mosaic = await sharp({ create: { width: (tx1 - tx0 + 1) * T, height: (ty1 - ty0 + 1) * T, channels: 3, background: "#d9d9d9" } })
+  const mosaicW = (tx1 - tx0 + 1) * T;
+  const mosaicH = (ty1 - ty0 + 1) * T;
+  const mosaic = await sharp({ create: { width: mosaicW, height: mosaicH, channels: 3, background: "#d9d9d9" } })
     .composite(tiles)
-    .png()
+    .raw()
     .toBuffer();
+  tiles.length = 0; // let the decoded tiles go before the next step
 
   const outW = spanX >= spanY ? outLongest : Math.round((outLongest * spanX) / spanY);
   const outH = spanY >= spanX ? outLongest : Math.round((outLongest * spanY) / spanX);
-  const base = await sharp(mosaic)
+  const svg = overlay(box, outW, outH, shapes, markers);
+  // sharp applies extract, then resize, then composite, so crop, scale and overlay happen in one pass.
+  const image = await sharp(mosaic, { raw: { width: mosaicW, height: mosaicH, channels: 3 } })
     .extract({ left: Math.round(left - tx0 * T), top: Math.round(top - ty0 * T), width: Math.max(1, Math.round(right - left)), height: Math.max(1, Math.round(bottom - top)) })
     .resize(outW, outH, { fit: "fill" })
-    .png()
+    .composite([{ input: Buffer.from(svg), left: 0, top: 0 }])
+    .jpeg({ quality: 82 })
     .toBuffer();
-
-  const svg = overlay(box, outW, outH, shapes, markers);
-  const image = await sharp(base).composite([{ input: Buffer.from(svg), left: 0, top: 0 }]).jpeg({ quality: 82 }).toBuffer();
   return { image, width: outW, height: outH, meters_per_pixel: +(spanX / outW).toFixed(2), zoom, missing_tiles: missing };
 }
 

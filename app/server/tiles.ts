@@ -26,13 +26,22 @@ const r2 =
 /** The Worker-answered tile host (see App.outboundByHost). */
 const TILE_PROXY = process.env.TILE_PROXY ?? "http://tiles.internal";
 
-const MEMORY_MAX = 400; // tiles are ~10-60 KB each
+// Recently used tiles, least recently used first. Capped by bytes: the container only has 256 MiB in all.
+const MEMORY_MAX_BYTES = 16 * 1024 * 1024;
 const memory = new Map<string, Buffer | null>(); // null: the tile does not exist (outside the map)
+let memoryBytes = 0;
 
 function remember(path: string, tile: Buffer | null) {
+  const old = memory.get(path);
+  if (old) memoryBytes -= old.length;
   memory.delete(path);
   memory.set(path, tile);
-  if (memory.size > MEMORY_MAX) memory.delete(memory.keys().next().value!);
+  if (tile) memoryBytes += tile.length;
+  while (memoryBytes > MEMORY_MAX_BYTES && memory.size > 1) {
+    const [k, v] = memory.entries().next().value!;
+    memory.delete(k);
+    if (v) memoryBytes -= v.length;
+  }
 }
 
 /** The last R2 read error, for the renderer to report when no tile loads at all. */
