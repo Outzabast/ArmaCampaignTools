@@ -154,6 +154,10 @@ export default {
 		if (request.method === "GET" && url.pathname.startsWith("/tiles/")) {
 			return serveTile(url.pathname.slice("/tiles/".length), env, ctx);
 		}
-		return getContainer(env.APP).fetch(request);
+		// One Durable Object per build. After a deploy, an existing Durable Object can keep running the previous Worker
+		// code and settings (BUILD_ID included) for as long as it stays busy, so it would never notice its container is
+		// stale. A new build gets a fresh object running the new code; the old one gets no more requests and its
+		// container sleeps after sleepAfter. replaceIfStale still covers the image rollout lagging behind the deploy.
+		return getContainer(env.APP, env.BUILD_ID || undefined).fetch(request);
 	},
 } satisfies ExportedHandler<Env>;

@@ -32,8 +32,9 @@
 		{
 			"class_name": "App",
 			"image": "./app/Dockerfile",
-			// One instance serves the app; the second is room for a rollout to start the new image.
-			"max_instances": 2,
+			// One instance serves the app. Each build gets its own (see worker/index.ts) and the previous one sleeps
+			// 15 minutes after its last request, so allow for a couple of deploys in quick succession.
+			"max_instances": 3,
 			"rollout_step_percentage": 100,
 			// basic: 1/4 vCPU, 1 GiB. lite (1/16 vCPU, 256 MiB) was too small for the view_map renderer.
 			"instance_type": "basic"
