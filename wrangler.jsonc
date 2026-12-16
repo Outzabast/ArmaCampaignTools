@@ -35,7 +35,8 @@
 			// One instance serves the app; the second is room for a rollout to start the new image.
 			"max_instances": 2,
 			"rollout_step_percentage": 100,
-			"instance_type": "lite"
+			// basic: 1/4 vCPU, 1 GiB. lite (1/16 vCPU, 256 MiB) was too small for the view_map renderer.
+			"instance_type": "basic"
 		}
 	],
 	"durable_objects": {
