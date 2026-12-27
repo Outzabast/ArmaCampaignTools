@@ -3,6 +3,7 @@ import type L from "leaflet";
 import { GameMap, type MeasureRequest } from "./map/GameMap";
 import type { MeasureMode } from "./map/MeasureTool";
 import { UnitLayer } from "./map/UnitLayer";
+import { PointLayer } from "./map/PointLayer";
 import { FrontlineLayer, SHAPE_COLOR, hitTestShape, type DrawControl, type DrawMode, type DrawTool } from "./map/FrontlineLayer";
 import { metersPerPixel, simplifyPoints } from "./map/simplify";
 import { useStore } from "./store";
@@ -16,6 +17,8 @@ import { OrbatModal } from "./ui/OrbatModal";
 import { UnitEditor } from "./ui/UnitEditor";
 import { VehicleLibrary } from "./ui/VehicleLibrary";
 import { SituationPanel } from "./ui/SituationPanel";
+import { PointsPanel } from "./ui/PointsPanel";
+import { pointType } from "./orbat/points";
 import { OperationView } from "./ui/OperationView";
 import { DRAW_TOOLS, DrawModeSwitch, FrontlinePanel, KIND_LABEL, type FrontState, type FrontView } from "./ui/FrontlinePanel";
 
@@ -62,6 +65,8 @@ export function App() {
   const [showPrevious, setShowPrevious] = useState(false);
   const [drawMode, setDrawMode] = usePref<DrawMode>("fl.drawMode", "points");
   const [detail, setDetail] = usePref<number>("fl.detailPx", 3);
+  const [showPoints, setShowPoints] = useState(true);
+  const [selectedPointId, selectPoint] = useState<number | null>(null);
   const [frontView, setFrontView] = usePref<FrontView>("fl.view", "draw");
   // Map (map + side panel) or Operation (whole-operation overview). The map stays mounted while hidden.
   const [view, setView] = usePref<"map" | "operation">("c2.view", "map");
@@ -125,7 +130,26 @@ export function App() {
     [map, s.units],
   );
 
-  // Placement mode: next map click creates a unit (or moves an existing one).
+  const centerPoint = useCallback(
+    (id: number) => {
+      const p = s.points.find((x) => x.id === id);
+      if (map && p) map.panTo([p.y, p.x]);
+    },
+    [map, s.points],
+  );
+  const openPoint = useCallback((id: number) => {
+    selectPoint(id);
+    setTab("points");
+  }, []);
+  const addPoint = async (x: number, y: number) => {
+    const p = await s.createPoint({ type: "objective", name: pointType("objective").label, x, y, vp: 0, control: "contested" });
+    if (p) {
+      setShowPoints(true);
+      openPoint(p.id);
+    }
+  };
+
+  // Placement mode: next map click creates a unit or key point (or moves an existing one).
   useEffect(() => {
     if (!map || !placing) return;
     const container = map.getContainer();
@@ -140,6 +164,10 @@ export function App() {
           s.select(u.id);
           setVisibleSides((v) => new Set(v).add(placing.side));
         }
+      } else if (placing.kind === "newPoint") {
+        await addPoint(x, y);
+      } else if (placing.kind === "movePoint") {
+        await s.updatePoint(placing.pointId, { x, y });
       } else {
         await s.updateUnit(placing.unitId, { x, y });
       }
@@ -157,6 +185,17 @@ export function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, placing]);
+
+  /** From the Operation view: open a key point in the side panel and pan the map to it. */
+  const showPointOnMap = (id: number) => {
+    setView("map");
+    setShowPoints(true);
+    openPoint(id);
+    requestAnimationFrame(() => {
+      map?.invalidateSize();
+      centerPoint(id);
+    });
+  };
 
   const showTab = useCallback((t: Tab) => setTab(t), []);
 
@@ -241,6 +280,8 @@ export function App() {
       }
     }
 
+    items.push({ separator: true }, { header: "Key point" }, { label: "Add key point here", onClick: () => void addPoint(x, y) });
+
     items.push({ separator: true }, { header: "Frontline" });
     if (front) {
       for (const d of DRAW_TOOLS) items.push({ label: `Draw ${midSentence(d.label)}`, onClick: () => startDraw(d.tool) });
@@ -283,14 +324,20 @@ export function App() {
           else n.add(side);
           return n;
         }),
+      selectedPointId,
+      selectPoint,
+      openPoint,
+      centerPoint,
     }),
-    [placing, setPlacing, showTab, center, visibleSides],
+    [placing, setPlacing, showTab, center, visibleSides, selectedPointId, openPoint, centerPoint],
   );
 
   const selected = s.units.find((u) => u.id === s.selectedId) ?? null;
   const placingBanner = placing
     ? placing.kind === "new"
       ? `Click the map to place a ${SIDE_LABEL[placing.side]} ${placing.templateId !== undefined ? `"${s.templates.find((t) => t.id === placing.templateId)?.name}"` : "unit"} — Esc or right-click to cancel`
+      : placing.kind === "newPoint" ? "Click the map to place the key point — Esc or right-click to cancel"
+      : placing.kind === "movePoint" ? "Click the map to set the key point's position — Esc or right-click to cancel"
       : "Click the map to set the unit's position — Esc or right-click to cancel"
     : null;
   const idleHint = drawing && front && front.shapes.length === 0 && !tool && !placingBanner;
@@ -302,7 +349,7 @@ export function App() {
           <button role="tab" aria-selected={onMap} className={onMap ? "active" : ""} onClick={() => setView("map")}>Map</button>
           <button role="tab" aria-selected={!onMap} className={!onMap ? "active" : ""} onClick={() => setView("operation")}>Operation</button>
         </div>
-        {!onMap && <OperationView onShowUnit={showUnitOnMap} />}
+        {!onMap && <OperationView onShowUnit={showUnitOnMap} onShowPoint={showPointOnMap} />}
         <div className="map-area" hidden={!onMap}>
           <GameMap key={operation.map_id} mapDef={getMap(operation.map_id)} onReady={(m) => setMap(m)} measure={measure} onMeasureMode={startMeasure}>
             {placingBanner && <div className="banner">{placingBanner}</div>}
@@ -346,6 +393,7 @@ export function App() {
             onChange={(shapes) => front && s.saveShapes(front.id, shapes)}
             onToolDone={() => setToolRaw(null)}
           />
+          <PointLayer map={map} visible={showPoints} interactive={!placing && !tool && measure.mode === "off"} />
           <UnitLayer map={map} visibleSides={visibleSides} />
         </div>
         <aside className="panel" hidden={!onMap}>
@@ -361,12 +409,13 @@ export function App() {
             <button className={tab === "orbat" ? "active" : ""} onClick={() => setTab("orbat")}>ORBAT</button>
             <button className={tab === "vehicles" ? "active" : ""} onClick={() => setTab("vehicles")}>Vehicles</button>
             <button className={tab === "frontline" ? "active" : ""} onClick={() => setTab("frontline")}>Frontline</button>
+            <button className={tab === "points" ? "active" : ""} onClick={() => setTab("points")}>Points</button>
           </nav>
           {s.error && (
             <div className="error" onClick={s.clearError}>{s.error} <small>(click to dismiss)</small></div>
           )}
           <div className="panel-body">
-            {tab === "situation" ? <SituationPanel /> : tab === "frontline" ? <FrontlinePanel fs={fs} /> : tab === "vehicles" ? <VehicleLibrary /> : selected ? <UnitEditor key={selected.id} unit={selected} /> : <OrbatList />}
+            {tab === "situation" ? <SituationPanel /> : tab === "points" ? <PointsPanel visible={showPoints} setVisible={setShowPoints} /> : tab === "frontline" ? <FrontlinePanel fs={fs} /> : tab === "vehicles" ? <VehicleLibrary /> : selected ? <UnitEditor key={selected.id} unit={selected} /> : <OrbatList />}
           </div>
         </aside>
         {s.orbatViewId !== null && <OrbatModal unitId={s.orbatViewId} onClose={() => s.openOrbat(null)} />}

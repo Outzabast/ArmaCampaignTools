@@ -68,6 +68,23 @@ export interface Shape {
   points: Pt[];
 }
 
+/** Who officially holds a key point. */
+export type PointControl = "friend" | "hostile" | "neutral" | "contested";
+
+/** An important place on the map. Everything but who controls it is the same in every snapshot. */
+export interface MapPoint {
+  id: number;
+  /** A POINT_TYPES id (src/orbat/points.ts); sets the symbol. */
+  type: string;
+  name: string;
+  x: number;
+  y: number;
+  /** Victory points for the side that controls it; 0 = none. */
+  vp: number;
+  /** Control as of the newest snapshot; each snapshot keeps its own in Frontline.control. */
+  control: PointControl;
+}
+
 export interface Frontline {
   id: number;
   label: string;
@@ -77,6 +94,8 @@ export interface Frontline {
   positions: Record<string, Pt>;
   /** False when the positions were filled in later (snapshots from before positions were saved per snapshot). */
   positions_recorded: boolean;
+  /** Who controlled each key point at this snapshot, by point id. */
+  control: Record<string, PointControl>;
 }
 
 export interface Sitrep {

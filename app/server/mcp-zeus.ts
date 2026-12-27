@@ -7,9 +7,10 @@ import { z } from "zod";
 import * as d from "./db.ts";
 import { ECHELONS, HQTFD, STATUS, SYMBOL_SETS } from "../src/orbat/catalog.ts";
 import { MAPS } from "../src/map/config.ts";
+import { POINT_TYPES } from "../src/orbat/points.ts";
 import { buildTree, descendantIds } from "../src/orbat/rollup.ts";
-import { VEHICLE_CATEGORIES, VEHICLE_STATUSES, type Frontline, type Pt, type Sitrep, type Unit, type UnitVehicle, type VehicleType } from "../src/types.ts";
-import { SIDE_NAME, describeSymbol, grid, json, parsePoint } from "./mcp-common.ts";
+import { VEHICLE_CATEGORIES, VEHICLE_STATUSES, type Frontline, type MapPoint, type Pt, type Sitrep, type Unit, type UnitVehicle, type VehicleType } from "../src/types.ts";
+import { CONTROL_DB, CONTROL_IDS, SIDE_NAME, describeSymbol, grid, json, keyPoints, parsePoint, pointsAt } from "./mcp-common.ts";
 import { imageResult, renderMap, resolveBox, viewArgs, type Marker } from "./map-view.ts";
 import { getTile, tileSourceStatus } from "./tiles.ts";
 import { getMap } from "../src/map/config.ts";
@@ -83,6 +84,7 @@ async function opState(operationId: number) {
     vehicleTypes: s.vehicleTypes as unknown as VehicleType[],
     frontlines: s.frontlines as unknown as Frontline[],
     sitreps: s.sitreps as unknown as Sitrep[],
+    points: s.mapPoints as unknown as MapPoint[],
   };
 }
 
@@ -131,7 +133,7 @@ export function registerZeusTools(server: McpServer) {
       title: "Zeus: whole operation",
       description:
         "Everything in one operation, every side in full: background, alliances, every unit as an ORBAT tree with ids, symbol, " +
-        "its own personnel and vehicles (not rolled up), notes and current position, plus the snapshot list with which SITREPs are filed. " +
+        "its own personnel and vehicles (not rolled up), notes and current position, the key points with their control and victory points as of the latest snapshot, plus the snapshot list with which SITREPs are filed. " +
         "Use the ids from here with the other zeus_ tools.",
       inputSchema: { operation_id: opArg, side: sideArg.optional().describe("Only this side's units (default: all sides).") },
       annotations: { readOnlyHint: true },
@@ -159,6 +161,7 @@ export function registerZeusTools(server: McpServer) {
         background: { text: s.op.situation, author: s.op.situation_author || undefined, updated_at: s.op.situation_updated_at },
         alliances: (s.op.alliances as string[][]).map((p) => p.map((x) => FROM_DB[x])),
         formations: roots.map(node),
+        key_points: keyPoints(s.points, s.frontlines.at(-1)),
         snapshots: s.frontlines.map((f) => ({
           snapshot_id: f.id,
           label: f.label || undefined,
@@ -177,7 +180,7 @@ export function registerZeusTools(server: McpServer) {
       title: "Zeus: whole snapshot",
       description:
         "One snapshot in full: label and time, every zone and front line with its points in meters (the input zeus_update_snapshot takes), " +
-        "where every unit of every side was, and every side's SITREP.",
+        "who controlled each key point, where every unit of every side was, and every side's SITREP.",
       inputSchema: { snapshot_id: snapArg },
       annotations: { readOnlyHint: true },
     },
@@ -193,6 +196,7 @@ export function registerZeusTools(server: McpServer) {
         is_latest: s.frontlines.at(-1)?.id === full.id,
         unit_positions_recorded: full.positions_recorded !== false,
         shapes: full.shapes,
+        key_points: keyPoints(s.points, full),
         units_on_map: s.units.filter((u) => full.positions[String(u.id)]).map((u) => ({ ...unitBrief(u), ...posOut(full.positions[String(u.id)]) })),
         units_off_map: s.units.filter((u) => !full.positions[String(u.id)]).map(unitBrief),
         sitreps: s.sitreps
@@ -207,7 +211,7 @@ export function registerZeusTools(server: McpServer) {
     {
       title: "Zeus: view the map",
       description:
-        "An image of part of the operation's map, north up, with the grid (3-digit, 100 m grid numbers), the frontline zones and " +
+        "An image of part of the operation's map, north up, with the grid (3-digit, 100 m grid numbers), the frontline zones, key points and " +
         "every side's units labelled with their designation or name (no fog of war). Topo layer for terrain (towns, roads, rivers, " +
         "bridges, woods, contours), aerial for imagery. Give centre + size_m or two corners (from, to); with neither it shows the whole map. " +
         "Defaults to the latest snapshot.",
@@ -228,7 +232,7 @@ export function registerZeusTools(server: McpServer) {
         }
       }
       const layer = view.layer ?? "topo";
-      const r = await renderMap({ map, box, layer, shapes: f && view.show_zones !== false ? f.shapes : [], markers, getTile }).catch((e) => {
+      const r = await renderMap({ map, box, layer, shapes: f && view.show_zones !== false ? f.shapes : [], points: view.show_points === false ? [] : pointsAt(s.points, f), markers, getTile }).catch((e) => {
         throw new Error(`${e instanceof Error ? e.message : e}. ${tileSourceStatus()}`);
       });
       return imageResult(r.image, {
@@ -738,6 +742,80 @@ export function registerZeusTools(server: McpServer) {
       const sitreps = s.sitreps.filter((r) => r.frontline_id === f.id).map((r) => FROM_DB[r.side]);
       await d.deleteFrontline(snapshot_id);
       return deleted(`snapshot ${f.id} "${f.label || f.taken_at}"`, { shapes: f.shapes.length, unit_positions: Object.keys(f.positions).length, sitreps });
+    },
+  );
+
+  // ---- key points ----
+
+  const pointIdArg = z.number().int().describe("Key point id (from zeus_get_operation).");
+  const typeArg = z.enum(POINT_TYPES.map((t) => t.id) as [string, ...string[]]).describe("What the place is; sets its map symbol.");
+  const controlArg = z.enum(CONTROL_IDS).describe("Who officially controls it. A contested point scores for nobody.");
+  const vpArg = z.number().int().min(0).max(1_000_000).describe("Victory points for the side that controls it (0 = none).");
+  const needPoint = async (id: number) => {
+    const p = (await d.getMapPoint(id)) as unknown as (MapPoint & { operation_id: number }) | undefined;
+    if (!p) throw new Error(`No key point ${id}.`);
+    return p;
+  };
+
+  server.registerTool(
+    "zeus_create_point",
+    {
+      title: "Zeus: create key point",
+      description:
+        "Marks an important place on the map (town, bridge, airfield, objective...) with who controls it and an optional victory point value. " +
+        "It appears in every snapshot, starting under the same control in each; change one snapshot with zeus_update_point.",
+      inputSchema: { operation_id: opArg, name: z.string().trim().min(1), type: typeArg, position: pointArg, control: controlArg.optional(), victory_points: vpArg.optional() },
+      annotations: additive,
+    },
+    async ({ operation_id, name, type, position, control, victory_points }) => {
+      await opState(operation_id);
+      const [x, y] = parsePoint(position);
+      const p = (await d.createMapPoint(operation_id, { name, type, x, y, vp: victory_points, control: control && CONTROL_DB[control] })) as unknown as MapPoint;
+      return json({ created: true, ...keyPoints([p]).points[0] });
+    },
+  );
+
+  server.registerTool(
+    "zeus_update_point",
+    {
+      title: "Zeus: edit key point",
+      description:
+        "Changes a key point. `control` changes one snapshot only (default the latest); name, type, position and victory points apply to every snapshot. " +
+        "Omitted fields stay as they are.",
+      inputSchema: {
+        point_id: pointIdArg,
+        name: z.string().trim().min(1).optional(),
+        type: typeArg.optional(),
+        position: pointArg.optional(),
+        victory_points: vpArg.optional(),
+        control: controlArg.optional(),
+        snapshot_id: z.number().int().optional().describe("Snapshot the control change applies to (default the latest)."),
+      },
+      annotations: editing,
+    },
+    async ({ point_id, name, type, position, victory_points, control, snapshot_id }) => {
+      const before = await needPoint(point_id);
+      const at = position === undefined ? undefined : parsePoint(position);
+      await d.updateMapPoint(point_id, { name, type, x: at?.[0], y: at?.[1], vp: victory_points, control: control && CONTROL_DB[control], snapshot_id });
+      const s = await opState(before.operation_id);
+      const f = snapshot_id === undefined ? s.frontlines.at(-1) : s.frontlines.find((x) => x.id === snapshot_id);
+      const all = keyPoints(s.points, f);
+      return json({ updated: true, snapshot_id: f?.id ?? null, ...all.points.find((p) => p.point_id === point_id), side_totals: all.victory_points });
+    },
+  );
+
+  server.registerTool(
+    "zeus_delete_point",
+    {
+      title: "Zeus: DELETE key point (permanent)",
+      description: `${DELETE_WARNING} Deletes the key point from every snapshot, with its victory points and who controlled it when.`,
+      inputSchema: { point_id: pointIdArg, confirm_permanent_delete: confirmArg },
+      annotations: destructive,
+    },
+    async ({ point_id }) => {
+      const p = await needPoint(point_id);
+      await d.deleteMapPoint(point_id);
+      return deleted(`key point ${p.id} "${p.name}"`, { victory_points: p.vp });
     },
   );
 

@@ -1,4 +1,4 @@
-import type { Frontline, Operation, Pt, Shape, Side, Sitrep, Unit, UnitTemplate, UnitVehicle, VehicleCategory, VehicleCounts, VehicleType } from "./types";
+import type { Frontline, MapPoint, Operation, Pt, Shape, Side, Sitrep, Unit, UnitTemplate, UnitVehicle, VehicleCategory, VehicleCounts, VehicleType } from "./types";
 
 export interface State {
   units: Unit[];
@@ -7,6 +7,7 @@ export interface State {
   frontlines: Frontline[];
   sitreps: Sitrep[];
   templates: UnitTemplate[];
+  mapPoints: MapPoint[];
 }
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -49,6 +50,11 @@ export const api = {
   ) =>
     call<Frontline>("PATCH", `/api/frontlines/${id}`, patch),
   deleteFrontline: (id: number) => call<void>("DELETE", `/api/frontlines/${id}`),
+  createPoint: (op: number, p: Omit<MapPoint, "id">) => call<MapPoint>("POST", `/api/operations/${op}/points`, p),
+  /** `control` applies to the snapshot `snapshot_id` (default the newest); the other fields to every snapshot. */
+  updatePoint: (id: number, patch: Partial<Omit<MapPoint, "id">> & { snapshot_id?: number }) =>
+    call<MapPoint>("PATCH", `/api/points/${id}`, patch),
+  deletePoint: (id: number) => call<void>("DELETE", `/api/points/${id}`),
   setSitrep: (frontlineId: number, side: Side, b: { author: string; body: string }) =>
     call<Sitrep | undefined>("PUT", `/api/frontlines/${frontlineId}/sitreps/${side}`, b),
   deleteSitrep: (frontlineId: number, side: Side) => call<void>("DELETE", `/api/frontlines/${frontlineId}/sitreps/${side}`),

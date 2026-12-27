@@ -1,6 +1,7 @@
 // Helpers shared by the commander tools (mcp.ts) and the Zeus tools (mcp-zeus.ts).
 import { ECHELONS, HQTFD, SYMBOL_SETS } from "../src/orbat/catalog.ts";
-import type { Pt } from "../src/types.ts";
+import { controlAt, pointType, victoryPoints } from "../src/orbat/points.ts";
+import type { Frontline, MapPoint, Pt } from "../src/types.ts";
 
 // ---- sides ----
 
@@ -56,6 +57,34 @@ export function describeSymbol(sidc: string) {
     type: ENTITY_LABEL.get(`${set}:${entity}`) ?? SET_LABEL.get(set) ?? "Unidentified",
     echelon: echelon === "00" ? undefined : ECHELON_LABEL.get(echelon),
     marker: hq === "0" ? undefined : HQTFD_LABEL.get(hq),
+  };
+}
+
+// ---- key points ----
+
+export const CONTROL_IDS = ["blufor", "redfor", "greenfor", "contested"] as const;
+export type ControlId = (typeof CONTROL_IDS)[number];
+export const CONTROL_DB: Record<ControlId, string> = { ...SIDE_DB, contested: "contested" };
+export const CONTROL_NAME: Record<string, string> = { friend: "BLUFOR", hostile: "REDFOR", neutral: "GREENFOR", contested: "Contested" };
+
+/** Key points with their control as of a snapshot (or now, without one). */
+export const pointsAt = (points: MapPoint[], f?: Frontline) => points.map((p) => ({ ...p, control: controlAt(p, f) }));
+
+/** Key points and each side's victory points as of a snapshot. Official control is common knowledge, like the zones. */
+export function keyPoints(points: MapPoint[], f?: Frontline) {
+  const now = pointsAt(points, f);
+  const vp = victoryPoints(now);
+  return {
+    victory_points: { blufor: vp.friend, redfor: vp.hostile, greenfor: vp.neutral },
+    points: now.map((p) => ({
+      point_id: p.id,
+      name: p.name,
+      type: pointType(p.type).label,
+      controlled_by: CONTROL_NAME[p.control],
+      victory_points: p.vp,
+      grid: grid(p.x, p.y),
+      position_m: { x: Math.round(p.x), y: Math.round(p.y) },
+    })),
   };
 }
 

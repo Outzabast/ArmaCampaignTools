@@ -65,6 +65,10 @@ route("POST", "/api/operations/:id/frontlines", (m, b) => {
 route("PATCH", "/api/frontlines/:id", (m, b) => d.updateFrontline(Number(m.groups!.id), b));
 route("DELETE", "/api/frontlines/:id", (m) => d.deleteFrontline(Number(m.groups!.id)));
 
+route("POST", "/api/operations/:id/points", (m, b) => d.createMapPoint(Number(m.groups!.id), b));
+route("PATCH", "/api/points/:id", (m, b) => d.updateMapPoint(Number(m.groups!.id), b));
+route("DELETE", "/api/points/:id", (m) => d.deleteMapPoint(Number(m.groups!.id)));
+
 route("PUT", "/api/frontlines/:id/sitreps/:side", (m, b) => {
   if (!(d.SIDES as readonly string[]).includes(m.groups!.side)) throw new Error("bad side");
   return d.setSitrep(Number(m.groups!.id), m.groups!.side, b);

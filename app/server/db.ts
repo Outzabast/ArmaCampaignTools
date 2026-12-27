@@ -1,4 +1,5 @@
 import pg from "pg";
+import { POINT_CONTROLS, POINT_TYPES } from "../src/orbat/points.ts";
 
 // Hosted Postgres (shared with other apps); everything of ours lives in the "arma" schema.
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -123,6 +124,20 @@ CREATE TABLE IF NOT EXISTS unit_templates (
 ALTER TABLE operations ADD COLUMN IF NOT EXISTS alliances TEXT NOT NULL DEFAULT '[]';
 -- false for snapshots whose unit positions were filled in afterwards rather than recorded at the time.
 ALTER TABLE frontlines ADD COLUMN IF NOT EXISTS positions_recorded BOOLEAN NOT NULL DEFAULT TRUE;
+-- Key points on the map. control is who holds the point as of the newest snapshot; see frontlines.control.
+CREATE TABLE IF NOT EXISTS map_points (
+  id           SERIAL PRIMARY KEY,
+  operation_id INTEGER NOT NULL REFERENCES operations(id) ON DELETE CASCADE,
+  type         TEXT    NOT NULL,
+  name         TEXT    NOT NULL,
+  x            DOUBLE PRECISION NOT NULL,
+  y            DOUBLE PRECISION NOT NULL,
+  vp           INTEGER NOT NULL DEFAULT 0 CHECK (vp >= 0),
+  control      TEXT    NOT NULL DEFAULT 'contested' CHECK (control IN ('friend','hostile','neutral','contested'))
+);
+CREATE INDEX IF NOT EXISTS map_points_operation ON map_points(operation_id);
+-- control: who held each key point in this snapshot, as {pointId: control}.
+ALTER TABLE frontlines ADD COLUMN IF NOT EXISTS control TEXT NOT NULL DEFAULT '{}';
 `);
   } finally {
     c.release();
@@ -187,15 +202,16 @@ export async function deleteOperation(id: number) {
 
 export async function snapshot(operationId: number) {
   if (!(await getOperation(operationId))) throw new Error("unknown operation");
-  const [units, vehicleTypes, unitVehicles, frontlines, sitreps, templates] = await Promise.all([
+  const [units, vehicleTypes, unitVehicles, frontlines, sitreps, templates, mapPoints] = await Promise.all([
     all("SELECT * FROM units WHERE operation_id = ? ORDER BY sort, id", [operationId]),
     all(`SELECT * FROM vehicle_types ORDER BY category COLLATE "C", name COLLATE "C"`),
     all("SELECT uv.* FROM unit_vehicles uv JOIN units u ON u.id = uv.unit_id WHERE u.operation_id = ? ORDER BY uv.unit_id, uv.vehicle_type_id", [operationId]),
     all(`SELECT * FROM frontlines WHERE operation_id = ? ORDER BY taken_at COLLATE "C", id`, [operationId]),
     all("SELECT s.* FROM sitreps s JOIN frontlines f ON f.id = s.frontline_id WHERE f.operation_id = ?", [operationId]),
     listTemplates(),
+    all("SELECT * FROM map_points WHERE operation_id = ? ORDER BY id", [operationId]),
   ]);
-  return { units, vehicleTypes, unitVehicles, frontlines: frontlines.map(parseFrontline), sitreps, templates };
+  return { units, vehicleTypes, unitVehicles, frontlines: frontlines.map(parseFrontline), sitreps, templates, mapPoints };
 }
 
 export async function createUnit(operationId: number, b: Row) {
@@ -361,12 +377,17 @@ export async function instantiateTemplate(operationId: number, templateId: numbe
 }
 
 function parseFrontline(r: Row) {
-  return { ...r, shapes: JSON.parse(r.shapes as string), positions: JSON.parse(r.positions as string) };
+  return { ...r, shapes: JSON.parse(r.shapes as string), positions: JSON.parse(r.positions as string), control: JSON.parse(r.control as string) };
 }
 
 async function currentPositions(operationId: number) {
   const rows = await all("SELECT id, x, y FROM units WHERE operation_id = ? AND x IS NOT NULL AND y IS NOT NULL", [operationId]);
   return Object.fromEntries(rows.map((u) => [u.id, [u.x, u.y]]));
+}
+
+async function currentControl(operationId: number) {
+  const rows = await all("SELECT id, control FROM map_points WHERE operation_id = ?", [operationId]);
+  return Object.fromEntries(rows.map((p) => [p.id, p.control]));
 }
 
 export const getFrontline = async (id: number, c: Queryable = pool) => {
@@ -375,23 +396,26 @@ export const getFrontline = async (id: number, c: Queryable = pool) => {
 };
 
 /**
- * New snapshot; `copy_from` clones another snapshot's shapes and unit positions so each update starts from the previous
- * one. Without it, units start where they currently are.
+ * New snapshot; `copy_from` clones another snapshot's shapes, unit positions and key point control so each update starts
+ * from the previous one. Without it, units start where they currently are and points under their current control.
  */
 export async function createFrontline(operationId: number, b: Row) {
   let shapes = JSON.stringify(b.shapes ?? []);
   let positions: string | undefined;
+  let control: string | undefined;
   if (b.copy_from !== undefined) {
-    const src = await one("SELECT shapes, positions FROM frontlines WHERE id = ?", [Number(b.copy_from)]);
+    const src = await one("SELECT shapes, positions, control FROM frontlines WHERE id = ?", [Number(b.copy_from)]);
     if (src) {
       shapes = src.shapes as string;
       positions = src.positions as string;
+      control = src.control as string;
     }
   }
   positions ??= JSON.stringify(await currentPositions(operationId));
+  control ??= JSON.stringify(await currentControl(operationId));
   const r = await one(
-    "INSERT INTO frontlines (operation_id, label, taken_at, shapes, positions) VALUES (?, ?, ?, ?, ?) RETURNING *",
-    [operationId, String(b.label ?? ""), String(b.taken_at), shapes, positions],
+    "INSERT INTO frontlines (operation_id, label, taken_at, shapes, positions, control) VALUES (?, ?, ?, ?, ?, ?) RETURNING *",
+    [operationId, String(b.label ?? ""), String(b.taken_at), shapes, positions, control],
   );
   return parseFrontline(r!);
 }
@@ -420,6 +444,84 @@ export async function updateFrontline(id: number, b: Row) {
 
 export async function deleteFrontline(id: number) {
   await run("DELETE FROM frontlines WHERE id = ?", [id]);
+}
+
+// ---- key points ----
+
+/** Checks and converts the given fields of a key point; fields left out stay out. */
+function pointFields(b: Row): Row {
+  const out: Row = {};
+  if (b.type !== undefined) {
+    if (!POINT_TYPES.some((t) => t.id === b.type)) throw new Error("unknown point type");
+    out.type = b.type;
+  }
+  if (b.name !== undefined) {
+    out.name = String(b.name).trim();
+    if (!out.name) throw new Error("name required");
+  }
+  for (const k of ["x", "y"]) {
+    if (b[k] === undefined) continue;
+    if (typeof b[k] !== "number" || !Number.isFinite(b[k])) throw new Error(`${k} must be a number`);
+    out[k] = b[k];
+  }
+  if (b.vp !== undefined) {
+    if (!Number.isInteger(b.vp) || (b.vp as number) < 0 || (b.vp as number) > 1_000_000) throw new Error("victory points must be a whole number, 0 or more");
+    out.vp = b.vp;
+  }
+  if (b.control !== undefined) {
+    if (!(POINT_CONTROLS as unknown[]).includes(b.control)) throw new Error("control must be friend, hostile, neutral or contested");
+    out.control = b.control;
+  }
+  return out;
+}
+
+export const getMapPoint = (id: number) => one("SELECT * FROM map_points WHERE id = ?", [id]);
+
+/** Sets a point's control in the matching snapshots in one statement, so concurrent changes to other points are kept. */
+const writeControl = (c: Queryable, where: "id" | "operation_id", whereId: unknown, pointId: unknown, control: unknown) =>
+  run(`UPDATE frontlines SET control = (control::jsonb || jsonb_build_object(?::text, ?::text))::text WHERE ${where} = ?`, [String(pointId), control, whereId], c);
+
+/** A new point starts under the same control in every existing snapshot, so later changes never rewrite earlier ones. */
+export async function createMapPoint(operationId: number, b: Row) {
+  const f = { vp: 0, control: "contested", ...pointFields(b) } as Row;
+  for (const k of ["type", "name", "x", "y"]) if (f[k] === undefined) throw new Error(`${k} required`);
+  return tx(async (c) => {
+    const p = (await one(
+      "INSERT INTO map_points (operation_id, type, name, x, y, vp, control) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *",
+      [operationId, f.type, f.name, f.x, f.y, f.vp, f.control],
+      c,
+    ))!;
+    await writeControl(c, "operation_id", operationId, p.id, p.control);
+    return p;
+  });
+}
+
+/**
+ * Edits a point. A `control` change applies to one snapshot (`snapshot_id`, default the newest); when that is the
+ * newest one, or there are none, it is also the point's current control, which new snapshots can start from.
+ */
+export async function updateMapPoint(id: number, b: Row) {
+  const { control, ...fields } = pointFields(b);
+  return tx(async (c) => {
+    const point = await one("SELECT * FROM map_points WHERE id = ?", [id], c);
+    if (!point) throw new Error("unknown point");
+    const set = { ...fields };
+    if (control !== undefined) {
+      const snaps = await all(`SELECT id FROM frontlines WHERE operation_id = ? ORDER BY taken_at COLLATE "C", id`, [point.operation_id], c);
+      const newest = snaps.at(-1)?.id;
+      const target = b.snapshot_id === undefined ? newest : Number(b.snapshot_id);
+      if (target !== undefined && !snaps.some((s) => s.id === target)) throw new Error("that snapshot is not in the point's operation");
+      if (target !== undefined) await writeControl(c, "id", target, id, control);
+      if (target === newest) set.control = control;
+    }
+    const cols = Object.keys(set);
+    if (cols.length) await run(`UPDATE map_points SET ${cols.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, [...Object.values(set), id], c);
+    return one("SELECT * FROM map_points WHERE id = ?", [id], c);
+  });
+}
+
+export async function deleteMapPoint(id: number) {
+  await run("DELETE FROM map_points WHERE id = ?", [id]);
 }
 
 /** Upserts a side's SITREP for a snapshot; an empty body removes it (the side goes back to "no report"). */
