@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { symbolImage } from "../orbat/sidc";
-import type { Side } from "../types";
+import { SIDE_LABEL, type PointControl, type Side } from "../types";
 
 export const SIDE_COLOR: Record<Side, string> = {
   friend: "#4aa8e8",
@@ -9,9 +9,27 @@ export const SIDE_COLOR: Record<Side, string> = {
   unknown: "#e8c74a",
 };
 
-export type Placing = { kind: "new"; side: Side; templateId?: number } | { kind: "existing"; unitId: number } | null;
+export const CONTROL_COLOR: Record<PointControl, string> = {
+  friend: SIDE_COLOR.friend,
+  hostile: SIDE_COLOR.hostile,
+  neutral: SIDE_COLOR.neutral,
+  contested: "#f0a020",
+};
+export const CONTROL_LABEL: Record<PointControl, string> = {
+  friend: SIDE_LABEL.friend,
+  hostile: SIDE_LABEL.hostile,
+  neutral: SIDE_LABEL.neutral,
+  contested: "Contested",
+};
 
-export type Tab = "situation" | "orbat" | "vehicles" | "frontline";
+export type Placing =
+  | { kind: "new"; side: Side; templateId?: number }
+  | { kind: "existing"; unitId: number }
+  | { kind: "newPoint" }
+  | { kind: "movePoint"; pointId: number }
+  | null;
+
+export type Tab = "situation" | "orbat" | "vehicles" | "frontline" | "points";
 
 export type MenuItem =
   | { header: string }
@@ -27,20 +45,25 @@ interface Ui {
   center: (unitId: number) => void;
   visibleSides: Set<Side>;
   toggleSide: (s: Side) => void;
+  selectedPointId: number | null;
+  selectPoint: (id: number | null) => void;
+  /** Selects a key point and shows it in the Points tab. */
+  openPoint: (id: number) => void;
+  centerPoint: (id: number) => void;
 }
 export const UiCtx = createContext<Ui | null>(null);
 export const useUi = () => useContext(UiCtx)!;
 
-export function SymbolImg({ sidc, size = 24 }: { sidc: string; size?: number }) {
+export function SymbolImg({ sidc, size = 24, extra }: { sidc: string; size?: number; extra?: object }) {
   try {
-    const img = symbolImage(sidc, { size });
+    const img = symbolImage(sidc, { size, extra });
     return <img className="sym" src={img.uri} width={img.width} height={img.height} alt="" draggable={false} />;
   } catch {
     return <span className="sym-bad">?</span>;
   }
 }
 
-export function Modal({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
+export function Modal({ title, onClose, wide, full, children }: { title: string; onClose: () => void; wide?: boolean; full?: boolean; children: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
@@ -48,7 +71,7 @@ export function Modal({ title, onClose, wide, children }: { title: string; onClo
   }, [onClose]);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal${wide ? " wide" : ""}`}>
+      <div className={`modal${wide ? " wide" : ""}${full ? " full" : ""}`}>
         <div className="modal-head">
           <h3>{title}</h3>
           <button onClick={onClose} aria-label="Close">✕</button>

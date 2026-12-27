@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api } from "./api";
 import { defaultSidc } from "./orbat/sidc";
 import { buildTree, descendantIds, type Tree } from "./orbat/rollup";
-import type { Frontline, Shape, Side, Sitrep, Unit, UnitTemplate, UnitVehicle, VehicleCategory, VehicleCounts, VehicleType } from "./types";
+import { controlAt } from "./orbat/points";
+import type { Frontline, MapPoint, Shape, Side, Sitrep, Unit, UnitTemplate, UnitVehicle, VehicleCategory, VehicleCounts, VehicleType } from "./types";
 
 interface Store {
   /** Positions (x, y) are those of the active snapshot, when there is one. */
@@ -30,6 +31,13 @@ interface Store {
   select: (id: number | null) => void;
   orbatViewId: number | null;
   openOrbat: (id: number | null) => void;
+
+  /** Key points; `control` is that of the active snapshot, when there is one. */
+  points: MapPoint[];
+  createPoint: (p: Omit<MapPoint, "id">) => Promise<MapPoint | undefined>;
+  /** A control change goes to the active snapshot; everything else applies to every snapshot. */
+  updatePoint: (id: number, patch: Partial<Omit<MapPoint, "id">>) => Promise<void>;
+  deletePoint: (id: number) => Promise<void>;
 
   /** With `template_id`, builds that template's whole subtree; the template's root becomes the returned unit. */
   createUnit: (u: Partial<Unit> & { side: Side; template_id?: number }) => Promise<Unit | undefined>;
@@ -60,6 +68,7 @@ export function StoreProvider({ operationId, children }: { operationId: number; 
   const [frontlines, setFrontlines] = useState<Frontline[]>([]);
   const [sitreps, setSitreps] = useState<Sitrep[]>([]);
   const [templates, setTemplates] = useState<UnitTemplate[]>([]);
+  const [rawPoints, setPoints] = useState<MapPoint[]>([]);
   const [activeFrontId, setActiveFrontId] = useState<number | null>(null);
   const pendingSave = useRef<{ timer: number; id: number; shapes: Shape[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +82,7 @@ export function StoreProvider({ operationId, children }: { operationId: number; 
     setUnitVehicles(s.unitVehicles);
     setSitreps(s.sitreps);
     setTemplates(s.templates);
+    setPoints(s.mapPoints);
     // An unsaved shape edit is newer than what the server just returned.
     const pending = pendingSave.current;
     setFrontlines(pending ? s.frontlines.map((f) => (f.id === pending.id ? { ...f, shapes: pending.shapes } : f)) : s.frontlines);
@@ -109,6 +119,8 @@ export function StoreProvider({ operationId, children }: { operationId: number; 
       return { ...u, x: p ? p[0] : null, y: p ? p[1] : null };
     });
   }, [rawUnits, activeFront]);
+
+  const points = useMemo(() => rawPoints.map((p) => ({ ...p, control: controlAt(p, activeFront) })), [rawPoints, activeFront]);
 
   const tree = useMemo(() => buildTree(units, unitVehicles), [units, unitVehicles]);
 
@@ -160,6 +172,12 @@ export function StoreProvider({ operationId, children }: { operationId: number; 
     select: setSelectedId,
     orbatViewId,
     openOrbat: setOrbatViewId,
+
+    points,
+    createPoint: (p) => run(() => api.createPoint(operationId, p)),
+    updatePoint: async (id, patch) =>
+      void (await run(() => api.updatePoint(id, patch.control !== undefined && activeFront ? { ...patch, snapshot_id: activeFront.id } : patch))),
+    deletePoint: async (id) => void (await run(() => api.deletePoint(id))),
 
     createUnit: (u) =>
       run(async () => {

@@ -358,3 +358,54 @@ h4 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .alliances label { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; color: var(--dim); }
 .alliances label.on { border-color: var(--accent); color: var(--fg); background: rgba(61,139,253,.15); }
 .alliances input { margin: 0; }
+
+/* ---- key points ---- */
+.no-clicks .leaflet-interactive { pointer-events: none !important; }
+.point-vp { margin-left: 4px; padding: 0 4px; border-radius: 6px; background: #111; color: #ffd400; font-size: 10px; text-shadow: none; }
+.vp-score { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0; }
+.vp-score > div { background: var(--bg2); border: 1px solid var(--line); border-top: 3px solid; border-radius: 4px; padding: 6px 8px; }
+.vp-score span { display: block; color: var(--dim); font-size: 11px; }
+.vp-score b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.panel select.control-select, .opview select.control-select { width: 104px; flex: none; border-left: 4px solid; }
+.point-edit { border-top: 1px solid var(--line); padding-top: 10px; }
+.point-edit .symbtn { border-radius: 4px; }
+.point-edit .control-seg button { padding: 6px 2px; }
+.point-pos { margin-top: 8px; }
+.points-table th { text-align: left; }
+.points-table td:last-child, .points-table th:last-child { text-align: right; }
+
+/* ---- ORBAT chart ---- */
+.modal.full { width: 97vw; height: 95vh; max-width: none; max-height: none; }
+.modal.full .modal-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.oc-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.oc-bar .seg, .oc-bar .hint { margin: 0; }
+.oc-bar .seg button { white-space: nowrap; }
+.oc-zoom { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.oc-zoom span { width: 42px; text-align: center; font-variant-numeric: tabular-nums; }
+.oc-view { flex: 1; min-height: 0; overflow: auto; background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; }
+.oc-sizer { margin: 0 auto; overflow: hidden; }
+.oc-chart { display: flex; gap: 32px; width: max-content; padding: 20px; transform-origin: 0 0; }
+.oc-branch { display: flex; flex-direction: column; align-items: center; }
+.oc-box { position: relative; width: 172px; background: var(--bg); border: 1px solid var(--line); border-top: 3px solid; border-radius: 4px; }
+.modal .oc-unit { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; padding: 6px; border: 0; background: none; text-align: center; font: inherit; }
+.modal .oc-unit:hover { background: var(--bg3); }
+.modal .oc-unit:not(:last-child) { padding-bottom: 14px; }
+.oc-unit b { font-size: 12px; overflow-wrap: anywhere; }
+.oc-unit small { color: var(--dim); font-size: 11px; }
+.oc-sym { display: inline-flex; padding: 2px 6px; }
+.modal .oc-toggle { position: absolute; left: 50%; bottom: -10px; transform: translateX(-50%); z-index: 1; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; font-size: 11px; line-height: 1; }
+/* Command lines. --drop is where a column's own line comes down: its centre, or the trunk on the left of a stack. */
+.oc-kids { position: relative; display: flex; align-items: flex-start; margin-top: 16px; }
+.oc-kids::before { content: ""; position: absolute; left: 50%; top: -16px; height: 16px; border-left: 2px solid var(--dim); }
+.oc-sub { --drop: 50%; position: relative; padding: 16px 8px 0; }
+.oc-sub::before { content: ""; position: absolute; top: 0; left: 0; right: 0; border-top: 2px solid var(--dim); }
+.oc-sub::after { content: ""; position: absolute; top: 0; left: var(--drop); height: 16px; border-left: 2px solid var(--dim); }
+.oc-sub:first-child::before { left: var(--drop); }
+.oc-sub:last-child::before { right: calc(100% - var(--drop) - 2px); }
+.oc-sub:only-child::before { right: calc(50% - 2px); }
+.oc-stack { --drop: 8px; padding-left: 24px; }
+.oc-leaf { position: relative; margin-bottom: 8px; }
+.oc-leaf::before { content: ""; position: absolute; left: -16px; top: 50%; width: 16px; border-top: 2px solid var(--dim); }
+.oc-leaf::after { content: ""; position: absolute; left: -16px; top: -8px; bottom: 0; border-left: 2px solid var(--dim); }
+.oc-leaf:last-child::after { bottom: 50%; }
+.side-orbat .chart-btn { float: right; }

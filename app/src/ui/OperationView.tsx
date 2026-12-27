@@ -2,15 +2,18 @@ import { useState } from "react";
 import { useOperation } from "../opContext";
 import { mapName } from "../map/config";
 import { addTotals, emptyTotals, personnelTotal, rolledVehicles, vehicleTotal, type Totals, type VehicleRow } from "../orbat/rollup";
+import { pointType } from "../orbat/points";
 import { useStore } from "../store";
 import { SIDES, SIDE_LABEL, type Side, type Unit } from "../types";
 import { SIDE_COLOR } from "./common";
+import { OrbatChart } from "./OrbatChart";
+import { ControlSelect, PointImg, VictoryPoints } from "./PointsPanel";
 import { OrbatTable, VehicleTypeTable } from "./OrbatModal";
 import { SituationPanel } from "./SituationPanel";
 import { SITREP_SIDES, SideSitrep, snapshotName } from "./SitrepPanel";
 
 /** Whole-operation overview: background, each side's strength and losses, SITREPs for a snapshot, and full ORBATs. */
-export function OperationView({ onShowUnit }: { onShowUnit: (unitId: number) => void }) {
+export function OperationView({ onShowUnit, onShowPoint }: { onShowUnit: (unitId: number) => void; onShowPoint: (pointId: number) => void }) {
   const s = useStore();
   const { operation } = useOperation();
   const front = s.activeFront;
@@ -21,7 +24,10 @@ export function OperationView({ onShowUnit }: { onShowUnit: (unitId: number) => 
   // Friendly and hostile always show; neutral / unknown only once they have units.
   const sides = SIDES.filter((side) => SITREP_SIDES.includes(side) || roots(side).length > 0);
 
+  const [chartSide, setChartSide] = useState<Side | null>(null);
+
   return (
+    <>
     <div className="opview">
       {/* Solid strip behind the floating Map / Operation switch, so scrolled content doesn't run under it. */}
       <div className="opview-topbar" />
@@ -34,6 +40,7 @@ export function OperationView({ onShowUnit }: { onShowUnit: (unitId: number) => 
           </small>
         </div>
         <Alliances />
+        <button className="primary" onClick={() => setChartSide(sides[0])}>View ORBAT chart</button>
       </header>
 
       <section className="opview-section">
@@ -72,6 +79,30 @@ export function OperationView({ onShowUnit }: { onShowUnit: (unitId: number) => 
       </section>
 
       <section className="opview-section">
+        <h2>Victory points &amp; key points{front && ` — ${snapshotName(front)}`}</h2>
+        {s.points.length > 0 ? (
+          <>
+            <VictoryPoints />
+            <table className="orbat-table points-table">
+              <thead><tr><th>Key point</th><th>Type</th><th>Controlled by</th><th>Victory points</th></tr></thead>
+              <tbody>
+                {s.points.map((p) => (
+                  <tr key={p.id} title="Open on the map" onClick={() => onShowPoint(p.id)}>
+                    <td><PointImg point={p} size={20} /> {p.name}</td>
+                    <td>{pointType(p.type).label}</td>
+                    <td><ControlSelect point={p} /></td>
+                    <td>{p.vp || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        ) : (
+          <p className="muted">No key points yet. Add them on the Map view's Points tab.</p>
+        )}
+      </section>
+
+      <section className="opview-section">
         <details className="opview-background">
           <summary><h2>Background{operation.situation ? "" : " (not written yet)"}</h2></summary>
           <SituationPanel />
@@ -81,9 +112,11 @@ export function OperationView({ onShowUnit }: { onShowUnit: (unitId: number) => 
       <section className="opview-section">
         <h2>ORBAT</h2>
         <small className="hint opview-hint">Click a unit to open it on the map.</small>
-        {sides.map((side) => <SideOrbat key={side} side={side} roots={roots(side)} onPick={onShowUnit} />)}
+        {sides.map((side) => <SideOrbat key={side} side={side} roots={roots(side)} onPick={onShowUnit} onChart={() => setChartSide(side)} />)}
       </section>
     </div>
+    {chartSide && <OrbatChart sides={sides} side={chartSide} setSide={setChartSide} onPick={onShowUnit} onClose={() => setChartSide(null)} />}
+    </>
   );
 }
 
@@ -207,13 +240,14 @@ function sideVehicles(s: ReturnType<typeof useStore>, roots: Unit[]): VehicleRow
   return [...byType.values()].sort((a, b) => a.type.category.localeCompare(b.type.category) || a.type.name.localeCompare(b.type.name));
 }
 
-function SideOrbat({ side, roots, onPick }: { side: Side; roots: Unit[]; onPick: (id: number) => void }) {
+function SideOrbat({ side, roots, onPick, onChart }: { side: Side; roots: Unit[]; onPick: (id: number) => void; onChart: () => void }) {
   const s = useStore();
   const vehicles = sideVehicles(s, roots);
   return (
     <details className="side-orbat" open style={{ borderLeftColor: SIDE_COLOR[side] }}>
       <summary>
         <b>{SIDE_LABEL[side]}</b> <small className="muted">{roots.length} top-level formation{roots.length === 1 ? "" : "s"}</small>
+        {roots.length > 0 && <button className="chart-btn" onClick={(e) => { e.preventDefault(); onChart(); }}>Chart</button>}
       </summary>
       {roots.length === 0 ? (
         <p className="muted">No units.</p>

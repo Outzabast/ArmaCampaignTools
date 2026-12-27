@@ -18,7 +18,8 @@ Every tool takes `side` (`blufor`, `redfor` or `greenfor`): the side the agent c
   strength, losses, vehicles or SITREPs.
 - Allied sides: shown in full like your own (units, strength, positions). Set which sides are allied on the
   Operation view (e.g. BLUFOR + GREENFOR when NAPA are partner forces).
-- Common knowledge: the operation background and the frontline zones.
+- Common knowledge: the operation background, the frontline zones, and the key points with who controls them and each
+  side's victory points.
 
 The data itself is shared, so this is a convention the tools keep, not a security boundary.
 
@@ -39,6 +40,10 @@ The data itself is shared, so this is a convention the tools keep, not a securit
 | `file_sitrep` | Writes the side's SITREP for a snapshot (refuses to overwrite unless asked) |
 
 Strength and losses are current totals; the app does not keep them per snapshot.
+
+Key points (towns, bridges, airfields...) are in `get_operation_brief`, `get_snapshot`, `compare_snapshots` and
+`view_map`. Who controls a point is kept per snapshot. A side's victory points are the sum over the points it controls
+in that snapshot; contested points score for nobody, and nothing accumulates between snapshots.
 
 Snapshots taken before unit positions were saved per snapshot carry `unit_positions_recorded: false`
 (`frontlines.positions_recorded`). For those, the tools give zones and SITREPs but no unit locations or contacts,
@@ -62,12 +67,13 @@ No `side` argument and no fog of war. They call the same `app/server/db.ts` func
 | `zeus_create_vehicle_type` / `zeus_update_vehicle_type` | Shared vehicle library |
 | `zeus_save_template` / `zeus_rename_template` | Save a unit subtree as a template |
 | `zeus_create_snapshot` / `zeus_update_snapshot` | New snapshot (copies the latest by default); label, time, replace all zones and lines |
+| `zeus_create_point` / `zeus_update_point` | Key points: type, position, victory points, and who controls it (per snapshot, default latest) |
 | `zeus_set_sitrep` | Any side's SITREP for a snapshot (overwrites) |
 
 ### Deletes
 
 `zeus_delete_operation`, `zeus_delete_unit`, `zeus_remove_unit_vehicle`, `zeus_delete_vehicle_type`,
-`zeus_delete_template`, `zeus_delete_snapshot`, `zeus_delete_sitrep`.
+`zeus_delete_template`, `zeus_delete_snapshot`, `zeus_delete_point`, `zeus_delete_sitrep`.
 
 Each one is permanent. Its title says DELETE ... (permanent), and its description opens with a warning that nothing
 can be undone or restored and that the AI should only delete when the user asked for that deletion. It's marked

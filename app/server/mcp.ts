@@ -1,19 +1,19 @@
 // MCP endpoint (/mcp) for an AI commander. Every tool is asked from one side's point of view:
 // that side's own forces, reports and orders come back in full; other sides appear only as map contacts
 // (where a unit is and what kind and size of unit it looks like), as a commander would see them.
-// The frontline zones and the operation background are common knowledge.
+// The frontline zones, key points and the operation background are common knowledge.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import * as d from "./db.ts";
-import { SIDE_DB, SIDE_IDS, SIDE_NAME, ZONE_NAME, azimuth, compass, describeSymbol, dist, grid, json, parsePoint, type SideId } from "./mcp-common.ts";
+import { CONTROL_NAME, SIDE_DB, SIDE_IDS, SIDE_NAME, ZONE_NAME, azimuth, compass, describeSymbol, dist, grid, json, keyPoints, parsePoint, pointsAt, type SideId } from "./mcp-common.ts";
 import { registerZeusTools } from "./mcp-zeus.ts";
 import { contactLabel, imageResult, renderMap, resolveBox, viewArgs, type Marker } from "./map-view.ts";
 import { getTile, tileSourceStatus } from "./tiles.ts";
 import { getMap } from "../src/map/config.ts";
 import { buildTree, descendantIds, personnelTotal, rolledVehicles, vehicleTotal, type Totals, type Tree } from "../src/orbat/rollup.ts";
-import type { Frontline, Pt, Shape, Sitrep, Unit, UnitVehicle, VehicleType } from "../src/types.ts";
+import type { Frontline, MapPoint, Pt, Shape, Sitrep, Unit, UnitVehicle, VehicleType } from "../src/types.ts";
 
 const sideArg = z
   .enum(SIDE_IDS)
@@ -55,6 +55,7 @@ interface OpData {
   vehicleTypes: VehicleType[];
   frontlines: Frontline[];
   sitreps: Sitrep[];
+  points: MapPoint[];
 }
 
 async function load(operationId: number): Promise<OpData> {
@@ -71,6 +72,7 @@ async function load(operationId: number): Promise<OpData> {
     vehicleTypes: s.vehicleTypes as unknown as VehicleType[],
     frontlines: s.frontlines as unknown as Frontline[],
     sitreps: s.sitreps as unknown as Sitrep[],
+    points: s.mapPoints as unknown as MapPoint[],
   };
 }
 
@@ -194,6 +196,8 @@ function buildServer(): McpServer {
         "If you are playing a commander, do not use the zeus_ tools unless the user tells you to. " +
         "Positions are Arma world meters (x east, y north) and grid references (4+4 digits = 10 m; 3+3 = 100 m). " +
         "A snapshot is the state of the battle at one moment: frontline zones, where every unit was, and each side's SITREP. " +
+        "Key points are important places with an official controller (BLUFOR, REDFOR, GREENFOR or contested) per snapshot; a side's victory points are " +
+        "the sum over the points it controls at that snapshot, and contested points score for nobody. " +
         "Strength and loss figures are the current totals, not per snapshot. " +
         "Some older snapshots have unit_positions_recorded: false; treat unit locations in those as unknown. " +
         "The fog-of-war rule below applies to the commander tools: " +
@@ -215,7 +219,7 @@ function buildServer(): McpServer {
       title: "Operation brief",
       description:
         "Start here. The operation background (the Zeus team's write-up: situation, forces, objectives, rules), the map, " +
-        "the snapshot timeline, your side's overall strength and losses, and how many contacts of each other side are on the map now.",
+        "the snapshot timeline, your side's overall strength and losses, the key points with who controls them and each side's victory points, and how many contacts of each other side are on the map now.",
       inputSchema: { operation_id: opArg, side: sideArg },
       annotations: { readOnlyHint: true },
     },
@@ -247,6 +251,7 @@ function buildServer(): McpServer {
         },
         contacts_on_map_now: latest && !recorded(latest) ? NOT_RECORDED : contactsBySide,
         frontline_now: latest ? zones(latest).totals_km2 : null,
+        key_points_now: keyPoints(o.points, latest),
       });
     },
   );
@@ -281,7 +286,7 @@ function buildServer(): McpServer {
     {
       title: "Snapshot (situation map)",
       description:
-        "The battle at one moment: frontline zones and front line, every one of your units (and allied units) on the map with its grid and strength, " +
+        "The battle at one moment: frontline zones and front line, key points with who controls them and victory points, every one of your units (and allied units) on the map with its grid and strength, " +
         "your units held off the map, observed enemy and other contacts, and your side's SITREP for this snapshot. Defaults to the latest. " +
         "For snapshots whose unit positions were not recorded, units are listed without locations and contacts are omitted.",
       inputSchema: { operation_id: opArg, side: sideArg, snapshot_id: snapArg },
@@ -298,6 +303,7 @@ function buildServer(): McpServer {
         is_latest: f.id === o.frontlines.at(-1)!.id,
         unit_positions_recorded: recorded(f),
         frontline: zones(f),
+        key_points: keyPoints(o.points, f),
       };
       const report = sitrep ? { author: sitrep.author || undefined, updated_at: sitrep.updated_at, text: sitrep.body } : null;
       if (!recorded(f)) {
@@ -325,7 +331,7 @@ function buildServer(): McpServer {
     {
       title: "What changed between snapshots",
       description:
-        "Changes from one snapshot to another: territory gained or lost, which of your units moved (how far, which way) or came on or off the map, " +
+        "Changes from one snapshot to another: territory gained or lost, key points that changed hands, which of your units moved (how far, which way) or came on or off the map, " +
         "and which contacts appeared, disappeared or moved. Defaults to the previous snapshot compared with the latest. " +
         "Unit changes are left out when either snapshot's unit positions were not recorded.",
       inputSchema: {
@@ -362,9 +368,16 @@ function buildServer(): McpServer {
       };
       const delta = (k: keyof typeof za) => +(zb[k] - za[k]).toFixed(2);
       const territory = { before: za, after: zb, change: { blufor_held: delta("blufor_held"), redfor_held: delta("redfor_held"), contested: delta("contested") } };
+      const before = new Map(pointsAt(o.points, from).map((p) => [p.id, p.control]));
+      const key_points = {
+        victory_points: { before: keyPoints(o.points, from).victory_points, after: keyPoints(o.points, to).victory_points },
+        changed_control: pointsAt(o.points, to)
+          .filter((p) => before.get(p.id) !== p.control)
+          .map((p) => ({ point_id: p.id, name: p.name, victory_points: p.vp, from: CONTROL_NAME[before.get(p.id)!], to: CONTROL_NAME[p.control] })),
+      };
       if (!recorded(from) || !recorded(to)) {
         const missing = [from, to].filter((f) => !recorded(f)).map((f) => f.id);
-        return json({ from: snapLabel(from), to: snapLabel(to), territory_km2: territory, units: `Not compared: unit positions were not recorded for snapshot ${missing.join(" and ")}.` });
+        return json({ from: snapLabel(from), to: snapLabel(to), territory_km2: territory, key_points, units: `Not compared: unit positions were not recorded for snapshot ${missing.join(" and ")}.` });
       }
       const named = (u: Unit) => {
         const c = change(u);
@@ -378,6 +391,7 @@ function buildServer(): McpServer {
         from: snapLabel(from),
         to: snapLabel(to),
         territory_km2: territory,
+        key_points,
         your_units: o.units.filter(v.own).flatMap(named),
         allied_units: o.units.filter(v.allied).flatMap((u) => named(u).map((c) => ({ side: SIDE_NAME[u.side], ...c }))),
         contacts: theirs,
@@ -494,7 +508,7 @@ function buildServer(): McpServer {
       title: "View the map",
       description:
         "An image of part of the operation's map, north up, with the grid (labelled in 3-digit, 100 m grid numbers), " +
-        "the frontline zones (blue BLUFOR-held, red REDFOR-held, orange contested) and unit markers: your own and allied units " +
+        "the frontline zones (blue BLUFOR-held, red REDFOR-held, orange contested), key points (with a bar on top; colour shows who controls them) and unit markers: your own and allied units " +
         "labelled with their designation, other sides' contacts labelled with what their symbol shows. Use it to read terrain " +
         "before planning: towns and their names, roads, rivers and bridges, woods, open ground and high ground (topo layer), " +
         "or what the ground actually looks like (aerial layer). Give centre + size_m or two corners (from, to); with neither " +
@@ -520,7 +534,7 @@ function buildServer(): McpServer {
       }
       const shapes = f && view.show_zones !== false ? f.shapes : [];
       const layer = view.layer ?? "topo";
-      const r = await renderMap({ map, box, layer, shapes, markers, getTile }).catch((e) => {
+      const r = await renderMap({ map, box, layer, shapes, points: view.show_points === false ? [] : pointsAt(o.points, f), markers, getTile }).catch((e) => {
         throw new Error(`${e instanceof Error ? e.message : e}. ${tileSourceStatus()}`);
       });
       return imageResult(r.image, {

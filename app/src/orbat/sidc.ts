@@ -39,21 +39,21 @@ export function defaultSidc(side: Side) {
 
 const cache = new Map<string, ReturnType<typeof render>>();
 
-function render(sidc: string, size: number, designation: string) {
-  const sym = new ms.Symbol(sidc, { size, uniqueDesignation: designation, outlineWidth: 3, outlineColor: "#ffffff" });
+function render(sidc: string, size: number, designation: string, extra: object) {
+  const sym = new ms.Symbol(sidc, { size, uniqueDesignation: designation, ...extra, outlineWidth: 3, outlineColor: "#ffffff" });
   const { width, height } = sym.getSize();
   const anchor = sym.getAnchor();
   return { uri: sym.toDataURL(), width, height, anchor };
 }
 
 /** Data-URI image of a symbol plus size and anchor, so Leaflet markers can sit centred on the frame. */
-export function symbolImage(sidc: string, opts: { size?: number; designation?: string } = {}) {
+export function symbolImage(sidc: string, opts: { size?: number; designation?: string; extra?: object } = {}) {
   const size = opts.size ?? 30;
   const designation = opts.designation ?? "";
-  const key = `${sidc}|${size}|${designation}`;
+  const key = `${sidc}|${size}|${designation}|${opts.extra ? JSON.stringify(opts.extra) : ""}`;
   let hit = cache.get(key);
   if (!hit) {
-    hit = render(sidc, size, designation);
+    hit = render(sidc, size, designation, opts.extra ?? {});
     cache.set(key, hit);
   }
   return hit;

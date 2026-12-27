@@ -1,10 +1,12 @@
 // Renders part of an operation's map as an image for the view_map / zeus_view_map MCP tools: Atlas tiles (topographic
 // or aerial) stitched and cropped to the requested box, with the grid, frontline zones and unit markers drawn on top.
 // Coordinates are Arma world meters (x east, y north); the tile maths matches the client's Leaflet CRS (src/map/crs.ts).
+import ms from "milsymbol";
 import sharp from "sharp";
 import { z } from "zod";
 import type { MapDef } from "../src/map/config.ts";
-import type { Pt, Shape } from "../src/types.ts";
+import { pointSymbol } from "../src/orbat/points.ts";
+import type { MapPoint, Pt, Shape } from "../src/types.ts";
 import { grid, parsePoint } from "./mcp-common.ts";
 
 // The container has 256 MiB and a fraction of one CPU. libvips (under sharp) by default keeps a cache of recent
@@ -37,8 +39,9 @@ export const viewArgs = {
   layer: z.enum(["topo", "aerial"]).optional().describe("topo (default): contours, roads, rivers, woods, town names. aerial: satellite imagery."),
   show_units: z.boolean().optional().describe("Draw unit markers (default true)."),
   show_zones: z.boolean().optional().describe("Draw frontline zones and lines (default true)."),
+  show_points: z.boolean().optional().describe("Draw key points with who controls them and their victory points (default true)."),
 };
-export type ViewArgs = { centre?: string; size_m?: number; from?: string; to?: string; layer?: "topo" | "aerial"; show_units?: boolean; show_zones?: boolean };
+export type ViewArgs = { centre?: string; size_m?: number; from?: string; to?: string; layer?: "topo" | "aerial"; show_units?: boolean; show_zones?: boolean; show_points?: boolean };
 
 export interface Marker {
   at: Pt;
@@ -101,6 +104,8 @@ export interface RenderInput {
   box: Box;
   layer: "topo" | "aerial";
   shapes: Shape[];
+  /** Key points, with `control` as of the snapshot drawn. */
+  points: MapPoint[];
   markers: Marker[];
   getTile: (path: string) => Promise<Buffer | null>;
 }
@@ -109,7 +114,7 @@ export function renderMap(input: RenderInput) {
   return oneAtATime(() => render(input));
 }
 
-async function render({ map, box, layer, shapes, markers, getTile }: RenderInput) {
+async function render({ map, box, layer, shapes, points, markers, getTile }: RenderInput) {
   const spanX = box.x1 - box.x0;
   const spanY = box.y1 - box.y0;
   const longest = Math.max(spanX, spanY);
@@ -165,7 +170,7 @@ async function render({ map, box, layer, shapes, markers, getTile }: RenderInput
 
   const outW = spanX >= spanY ? outLongest : Math.round((outLongest * spanX) / spanY);
   const outH = spanY >= spanX ? outLongest : Math.round((outLongest * spanY) / spanX);
-  const svg = overlay(box, outW, outH, shapes, markers);
+  const svg = overlay(box, outW, outH, shapes, points, markers);
   // sharp applies extract, then resize, then composite, so crop, scale and overlay happen in one pass.
   const image = await sharp(mosaic, { raw: { width: info.width, height: info.height, channels: info.channels } })
     .extract({ left: Math.round(left - tx0 * T), top: Math.round(top - ty0 * T), width: Math.max(1, Math.round(right - left)), height: Math.max(1, Math.round(bottom - top)) })
@@ -176,7 +181,7 @@ async function render({ map, box, layer, shapes, markers, getTile }: RenderInput
   return { image, width: outW, height: outH, meters_per_pixel: +(spanX / outW).toFixed(2), zoom, missing_tiles: missing };
 }
 
-function overlay(box: Box, W: number, H: number, shapes: Shape[], markers: Marker[]): string {
+function overlay(box: Box, W: number, H: number, shapes: Shape[], points: MapPoint[], markers: Marker[]): string {
   const sx = W / (box.x1 - box.x0);
   const px = (x: number) => (x - box.x0) * sx;
   const py = (y: number) => (box.y1 - y) * sx;
@@ -204,6 +209,18 @@ function overlay(box: Box, W: number, H: number, shapes: Shape[], markers: Marke
   for (let y = Math.ceil(box.y0 / step) * step; y <= box.y1; y += step) {
     out.push(`<line x1="0" y1="${py(y).toFixed(1)}" x2="${W}" y2="${py(y).toFixed(1)}" stroke="#000" stroke-opacity="0.45" stroke-width="1"/>`);
     out.push(`<text x="3" y="${(py(y) - 3).toFixed(1)}" font-size="13" ${halo}>${lab(y)}</text>`);
+  }
+
+  // Key points: the same symbols as the app (installation frame with a bar on top), name and victory points below.
+  for (const p of points) {
+    if (p.x < box.x0 || p.x > box.x1 || p.y < box.y0 || p.y > box.y1) continue;
+    const { sidc, options } = pointSymbol(p.type, p.control);
+    const sym = new ms.Symbol(sidc, { size: 22, outlineWidth: 3, outlineColor: "#ffffff", ...options });
+    const { height } = sym.getSize();
+    const a = sym.getAnchor();
+    const [x, y] = [px(p.x), py(p.y)];
+    out.push(sym.asSVG().replace("<svg ", `<svg x="${(x - a.x).toFixed(1)}" y="${(y - a.y).toFixed(1)}" `));
+    out.push(`<text x="${x.toFixed(1)}" y="${(y - a.y + height + 11).toFixed(1)}" font-size="12" font-weight="bold" text-anchor="middle" ${halo}>${esc(p.name)}${p.vp ? ` (${p.vp} VP)` : ""}</text>`);
   }
 
   // Units: friend rectangle, hostile diamond, neutral square, unknown circle (APP-6 frame shapes), label beside.
